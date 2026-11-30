@@ -1,0 +1,11 @@
+import { NextRequest, NextResponse } from "next/server";
+
+export default async function proxy(request: NextRequest) {
+  // PASS-THROUGH TOTAL POUR LE DÉBOGAGE
+  // Cela permet de voir si vos pages fonctionnent sans être bloqué par la session
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|manifest.json|sw.js).*)"],
+};
