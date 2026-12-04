@@ -1,6 +1,6 @@
 import { db } from "@/db";
-import { shifts, meterReadings, cashReceipts, pompisteDebts } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { shifts, meterReadings, cashReceipts, pompisteDebts, stations } from "@/db/schema";
+import { eq, and } from "drizzle-orm";
 import {
   ArrowLeft,
   Fuel,
@@ -18,15 +18,23 @@ import { notFound, redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import MeterReadingsControl from "@/components/controleur/MeterReadingsControl";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function ServiceDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
-  if (!user) redirect("/login");
+  if (!user || !user.companyId || !["CONTROLEUR", "ADMIN", "PDG"].includes(user.role)) redirect("/login");
 
   const { id } = await params;
 
   // Diagnostic : On vérifie d'abord si le shift existe sans les relations complexes
-  const rawShift = await db.select().from(shifts).where(eq(shifts.id, id)).limit(1);
+  const rawShift = await db.select({ id: shifts.id })
+    .from(shifts)
+    .innerJoin(stations, eq(shifts.stationId, stations.id))
+    .where(and(
+      eq(shifts.id, id),
+      eq(stations.companyId, user.companyId),
+    ))
+    .limit(1);
 
   if (!rawShift || rawShift.length === 0) {
     console.error(`[DIAGNOSTIC] Service ID non trouvé : ${id}`);
@@ -116,7 +124,7 @@ export default async function ServiceDetailsPage({ params }: { params: Promise<{
           gap === 0 ? "bg-emerald-50 border-emerald-100 text-emerald-700" : "bg-rose-50 border-rose-100 text-rose-700"
         )}>
           <p className="text-[9px] font-black uppercase tracking-widest mb-2 opacity-60">Écart de Caisse</p>
-          <div className="text-3xl font-black tabular-nums">{gap.toLocaleString()} F</div>
+          <div className="text-3xl font-black tabular-nums"><CurrencyAmount amount={gap} /></div>
           <p className="text-[9px] font-bold uppercase mt-1">{gap === 0 ? "Parfait" : "Anomalie détectée"}</p>
         </div>
       </div>
@@ -134,12 +142,12 @@ export default async function ServiceDetailsPage({ params }: { params: Promise<{
             <div className="space-y-3">
               <div className="flex justify-between items-center bg-slate-50 p-4 rounded-2xl">
                 <span className="text-[9px] font-black text-slate-500 uppercase">Attendu</span>
-                <span className="font-black text-slate-900">{totalAmount.toLocaleString()} F</span>
+                <span className="font-black text-slate-900"><CurrencyAmount amount={totalAmount} /></span>
               </div>
               <div className="flex justify-between items-center bg-slate-50 p-4 rounded-2xl border-2 border-dashed border-slate-200">
                 <span className="text-[9px] font-black text-slate-500 uppercase">Encaissé</span>
                 <span className="font-black text-emerald-600">
-                  {receipt ? Number(receipt.amountReceived).toLocaleString() : 'Non clôturé'} F
+                  {receipt ? <CurrencyAmount amount={receipt.amountReceived} /> : 'Non clôturé'}
                 </span>
               </div>
             </div>

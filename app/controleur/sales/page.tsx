@@ -5,12 +5,18 @@ import { LayoutGrid, TrendingUp } from "lucide-react";
 import SalesAuditControl from "@/components/controleur/SalesAuditControl";
 import { getSessionUser } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import { stations } from "@/db/schema";
+import { eq, inArray } from "drizzle-orm";
 
 export default async function SalesAuditPage() {
   const user = await getSessionUser();
-  if (!user) redirect("/login");
+  if (!user || !user.companyId || !["CONTROLEUR", "ADMIN", "PDG"].includes(user.role)) redirect("/login");
 
-  const allShifts = await db.query.shifts.findMany({
+  const companyStations = await db.select({ id: stations.id })
+    .from(stations)
+    .where(eq(stations.companyId, user.companyId));
+  const allShifts = companyStations.length ? await db.query.shifts.findMany({
+    where: inArray(shifts.stationId, companyStations.map((station) => station.id)),
     with: {
       pompiste: true,
       station: true,
@@ -23,7 +29,7 @@ export default async function SalesAuditPage() {
     },
     orderBy: [desc(shifts.startTime)],
     limit: 100 // Augmenté pour l'audit
-  });
+  }) : [];
 
   return (
     <div className="space-y-10 pb-20 p-6 bg-slate-50 min-h-screen">

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { X, Truck, Loader2, Droplets, Banknote } from "lucide-react";
 import { recordDelivery } from "@/app/actions/finance";
+import { CurrencyCode } from "@/components/currency/TenantCurrencyProvider";
 
 interface AddDeliveryModalProps {
   isOpen: boolean;
@@ -98,9 +99,10 @@ export default function AddDeliveryModal({ isOpen, onClose, stationId, userId, t
               />
             </div>
             <div className="space-y-2">
-              <label htmlFor="unitPrice" className="text-[10px] font-black text-neutral-500 uppercase tracking-widest px-1">Prix Unitaire (FCFA/L)</label>
+              <label htmlFor="unitPrice" className="text-[10px] font-black text-neutral-500 uppercase tracking-widest px-1">Prix Unitaire (<CurrencyCode />/L)</label>
               <input
                 type="number"
+                step="0.01"
                 id="unitPrice"
                 name="unitPrice"
                 required

@@ -1,8 +1,18 @@
 "use server";
 
 import { db } from "@/db";
-import { pumps, tanks, nozzles } from "@/db/schema";
+import { pumps, tanks, nozzles, stations } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { requireTenantStation } from "@/lib/tenant-security";
+
+async function requireManagerStation(stationId: string) {
+  await requireTenantStation(
+    ["GERANT"],
+    stationId,
+    "Accès réservé au gérant de cette station.",
+  );
+}
 
 export async function createPump(formData: FormData) {
   const name = formData.get("name") as string;
@@ -12,6 +22,7 @@ export async function createPump(formData: FormData) {
   if (!name || !stationId) {
     return { success: false, error: "Le nom de la pompe est requis" };
   }
+  await requireManagerStation(stationId);
 
   try {
     await db.transaction(async (tx) => {
@@ -49,9 +60,10 @@ export async function createTank(formData: FormData) {
   const currentStock = formData.get("currentStock") as string;
   const alertThreshold = formData.get("alertThreshold") as string;
 
-  if (!name || !fuelType || !capacity) {
+  if (!name || !stationId || !fuelType || !capacity) {
     return { success: false, error: "Tous les champs obligatoires doivent être remplis" };
   }
+  await requireManagerStation(stationId);
 
   try {
     await db.insert(tanks).values({

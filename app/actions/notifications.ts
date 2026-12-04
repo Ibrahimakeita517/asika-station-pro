@@ -1,11 +1,18 @@
 "use server";
 
 import { db } from "@/db";
-import { tanks, anomalies, users, pumps } from "@/db/schema";
+import { tanks, anomalies, users, pumps, stations } from "@/db/schema";
 import { eq, and, desc, lt, gte } from "drizzle-orm";
+import { requireTenantStation } from "@/lib/tenant-security";
 
 export async function getUrgentNotifications(stationId: string) {
   try {
+    const { user, companyId } = await requireTenantStation(
+      ["GERANT"],
+      stationId,
+      "Accès réservé au gérant de cette station.",
+    );
+
     const notifications: any[] = [];
 
     // 1. Alertes Stocks Bas
@@ -45,6 +52,7 @@ export async function getUrgentNotifications(stationId: string) {
       .where(
         and(
           eq(anomalies.stationId, stationId),
+          eq(anomalies.companyId, user.companyId),
           eq(anomalies.status, "NEW")
         )
       )

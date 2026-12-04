@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { Users, TrendingUp } from "lucide-react";
 import PompistePerformanceControl from "@/components/controleur/PompistePerformanceControl";
 import { getSessionUser } from "@/lib/auth";
@@ -8,11 +8,11 @@ import { redirect } from "next/navigation";
 
 export default async function PompisteAuditPage() {
   const user = await getSessionUser();
-  if (!user) redirect("/login");
+  if (!user || !user.companyId || !["CONTROLEUR", "ADMIN", "PDG"].includes(user.role)) redirect("/login");
 
   // Récupérer les pompistes avec toutes les données nécessaires pour l'audit de performance
   const pompistes = await db.query.users.findMany({
-    where: eq(users.role, "POMPISTE"),
+    where: and(eq(users.role, "POMPISTE"), eq(users.companyId, user.companyId)),
     with: {
         station: true,
         shifts: {

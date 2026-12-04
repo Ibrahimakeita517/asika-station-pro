@@ -35,6 +35,7 @@ export default function AuditLogsPage() {
   }
 
   const getActionColor = (action: string) => {
+    if (action.includes("BLOCKED")) return "text-red-600 bg-red-50 border-red-100";
     if (action.includes("CREATE") || action.includes("CONFIRM")) return "text-orange-600 bg-orange-50 border-orange-100";
     if (action.includes("DELETE") || action.includes("REFUSE")) return "text-red-600 bg-red-50 border-red-100";
     if (action.includes("UPDATE")) return "text-orange-600 bg-orange-50 border-orange-100";

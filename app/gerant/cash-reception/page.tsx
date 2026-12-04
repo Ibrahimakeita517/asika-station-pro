@@ -1,28 +1,26 @@
 import { db } from "@/db";
 import { users, shifts, cashReceipts } from "@/db/schema";
 import { eq, and, desc, or } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { getCurrentUser } from "@/app/actions/auth";
+import { redirect } from "next/navigation";
 import { Banknote, Clock, CheckCircle2, History, User } from "lucide-react";
 import CashReceiptForm from "@/components/gerant/CashReceiptForm";
 import Link from "next/link";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function CashReceptionPage(props: {
   searchParams: Promise<{ shiftId?: string }>;
 }) {
   const searchParams = await props.searchParams;
-  const cookieStore = await cookies();
-  const userId = cookieStore.get("user_id")?.value;
-
-  const manager = await db.query.users.findFirst({
-    where: eq(users.id, userId || ""),
-  });
-
-  const stationId = manager?.stationId;
-  if (!stationId) return <div className="p-8">Station non trouvée</div>;
+  const manager = await getCurrentUser();
+  if (!manager || manager.role !== "GERANT" || !manager.stationId || !manager.companyId) redirect("/login");
+  const stationId = manager.stationId;
+  const userId = manager.id;
 
   // 1. Récupérer TOUS les pompistes de la station avec leur dernier shift
   const allStationPompistes = await db.query.users.findMany({
     where: and(
+      eq(users.companyId, manager.companyId),
       eq(users.stationId, stationId),
       or(eq(users.role, "POMPISTE"), eq(users.role, "pompiste"))
     ),
@@ -51,7 +49,10 @@ export default async function CashReceptionPage(props: {
 
   const selectedShift = searchParams.shiftId
     ? await db.query.shifts.findFirst({
-        where: eq(shifts.id, searchParams.shiftId),
+      where: and(
+        eq(shifts.id, searchParams.shiftId),
+        eq(shifts.stationId, stationId),
+      ),
         with: {
           pompiste: true,
           cashReceipts: true
@@ -61,7 +62,7 @@ export default async function CashReceptionPage(props: {
 
   // Historique des encaissements
   const recentReceipts = await db.query.cashReceipts.findMany({
-    where: eq(cashReceipts.managerId, userId || ""),
+    where: eq(cashReceipts.managerId, userId),
     orderBy: [desc(cashReceipts.receivedAt)],
     limit: 5,
     with: {
@@ -120,7 +121,7 @@ export default async function CashReceptionPage(props: {
                     </div>
                   </div>
                   <div className="text-right">
-                      <p className={`text-xs font-black ${selectedShift?.id === shift.id ? 'text-orange-500' : 'text-neutral-900'}`}>{Number(shift.totalAmountCalculated).toLocaleString()} F</p>
+                      <p className={`text-xs font-black ${selectedShift?.id === shift.id ? 'text-orange-500' : 'text-neutral-900'}`}><CurrencyAmount amount={shift.totalAmountCalculated || 0} /></p>
                   </div>
                 </Link>
               ))}
@@ -163,7 +164,7 @@ export default async function CashReceptionPage(props: {
                       </div>
                     </div>
                     <div className="text-right">
-                        <p className={`text-xs font-black ${selectedShift?.id === shift.id ? 'text-orange-500' : 'text-neutral-900'}`}>{Number(shift.totalAmountCalculated).toLocaleString()} F</p>
+                        <p className={`text-xs font-black ${selectedShift?.id === shift.id ? 'text-orange-500' : 'text-neutral-900'}`}><CurrencyAmount amount={shift.totalAmountCalculated || 0} /></p>
                     </div>
                   </Link>
                 ))}
@@ -205,7 +206,7 @@ export default async function CashReceptionPage(props: {
                         </div>
                         {selectedShift?.id !== lastShift.id && (
                           <div className="text-right">
-                              <p className="text-[10px] font-black text-neutral-400">{Number(lastShift.totalAmountCalculated).toLocaleString()} F</p>
+                              <p className="text-[10px] font-black text-neutral-400"><CurrencyAmount amount={lastShift.totalAmountCalculated || 0} /></p>
                           </div>
                         )}
                       </Link>
@@ -243,7 +244,7 @@ export default async function CashReceptionPage(props: {
                             <p className="text-[9px] font-bold text-neutral-400 uppercase">{new Date(r.receivedAt).toLocaleDateString()}</p>
                         </div>
                         <div className="text-right">
-                            <p className="text-xs font-black text-neutral-900">{Number(r.amountReceived).toLocaleString()} F</p>
+                            <p className="text-xs font-black text-neutral-900"><CurrencyAmount amount={r.amountReceived || 0} /></p>
                             {Number(r.gap) !== 0 && (
                                 <p className={`text-[8px] font-black uppercase tracking-widest ${Number(r.gap) < 0 ? 'text-red-500' : 'text-orange-600'}`}>
                                     {Number(r.gap) < 0 ? 'Déficit' : 'Surplus'}
@@ -293,12 +294,12 @@ export default async function CashReceptionPage(props: {
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="p-6 bg-neutral-50 rounded-[2rem] border border-neutral-100">
                                     <p className="text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-1">Attendu</p>
-                                    <p className="text-xl font-black text-neutral-900">{Number(selectedShift.totalAmountCalculated).toLocaleString()} F</p>
+                                    <p className="text-xl font-black text-neutral-900"><CurrencyAmount amount={selectedShift.totalAmountCalculated || 0} /></p>
                                 </div>
                                 <div className="p-6 bg-neutral-50 rounded-[2rem] border border-neutral-100">
                                     <p className="text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-1">Total Reçu</p>
                                     <p className="text-xl font-black text-neutral-900">
-                                        {selectedShift.cashReceipts.reduce((acc, curr) => acc + Number(curr.amountReceived), 0).toLocaleString()} F
+                                        <CurrencyAmount amount={selectedShift.cashReceipts.reduce((acc, curr) => acc + Number(curr.amountReceived), 0)} />
                                     </p>
                                 </div>
                             </div>

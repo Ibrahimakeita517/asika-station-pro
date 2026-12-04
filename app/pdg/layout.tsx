@@ -1,29 +1,20 @@
-"use client";
+import { redirect } from "next/navigation";
+import PdgLayoutClient from "@/app/pdg/PdgLayoutClient";
+import { TenantCurrencyProvider } from "@/components/currency/TenantCurrencyProvider";
+import { getCompanyCurrencyConfig } from "@/lib/company-currency";
+import { getTenantUser } from "@/lib/tenant-security";
 
-import { useState } from "react";
-import PdgSidebar from "@/components/layout/PdgSidebar";
-import HeaderPdg from "@/components/layout/HeaderPdg";
-
-export default function PdgLayout({
+export default async function PdgLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-
+  const user = await getTenantUser(["PDG"]);
+  if (!user) redirect("/login");
+  const currencyConfig = await getCompanyCurrencyConfig(user.companyId);
   return (
-    <div className="flex h-screen bg-brand-gray overflow-hidden">
-      <PdgSidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
-
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden md:pl-64">
-        <HeaderPdg onMenuClick={() => setIsSidebarOpen(true)} />
-
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <div className="max-w-7xl mx-auto">
-            {children}
-          </div>
-        </main>
-      </div>
-    </div>
+    <TenantCurrencyProvider config={currencyConfig}>
+      <PdgLayoutClient>{children}</PdgLayoutClient>
+    </TenantCurrencyProvider>
   );
 }

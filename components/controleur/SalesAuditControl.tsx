@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import Link from "next/link";
+import { CurrencyAmount, CurrencyCode } from "@/components/currency/TenantCurrencyProvider";
 
 interface Shift {
   id: string;
@@ -93,7 +94,7 @@ export default function SalesAuditControl({ shifts }: Props) {
             </div>
             <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">CA Théorique</p>
-              <p className="text-xl font-black text-slate-900">{stats.totalAmount.toLocaleString()} <span className="text-xs text-slate-400">F</span></p>
+              <p className="text-xl font-black text-slate-900"><CurrencyAmount amount={stats.totalAmount} /></p>
             </div>
           </div>
         </div>
@@ -163,7 +164,7 @@ export default function SalesAuditControl({ shifts }: Props) {
                 <th className="px-6 py-4">Date & Station</th>
                 <th className="px-6 py-4">Pompiste</th>
                 <th className="px-6 py-4 text-right">Volume (L)</th>
-                <th className="px-6 py-4 text-right">Montant (F)</th>
+                <th className="px-6 py-4 text-right">Montant (<CurrencyCode />)</th>
                 <th className="px-6 py-4 text-center">Écart</th>
                 <th className="px-6 py-4 text-right">Actions</th>
               </tr>
@@ -205,8 +206,7 @@ export default function SalesAuditControl({ shifts }: Props) {
                       <span className="ml-1 text-[8px] font-black text-slate-300 uppercase">L</span>
                     </td>
                     <td className="px-6 py-5 text-right font-black text-xs text-slate-900">
-                      {totalAmount.toLocaleString()}
-                      <span className="ml-1 text-[9px] text-slate-300 uppercase">F</span>
+                      <CurrencyAmount amount={totalAmount} />
                     </td>
                     <td className="px-6 py-5 text-center">
                       {receipt ? (
@@ -217,7 +217,7 @@ export default function SalesAuditControl({ shifts }: Props) {
                           {gap === 0 ? (
                             <><CheckCircle2 className="h-3 w-3" /> OK</>
                           ) : (
-                            <>{gap > 0 ? "+" : ""}{gap.toLocaleString()} F</>
+                            <>{gap > 0 ? "+" : ""}<CurrencyAmount amount={gap} /></>
                           )}
                         </div>
                       ) : (

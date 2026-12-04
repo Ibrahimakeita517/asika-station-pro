@@ -21,6 +21,7 @@ import Link from "next/link";
 import { getSessionUser } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { CurrencyAmount, CurrencyCode } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function ControllerServicesJournalPage({
   searchParams
@@ -30,8 +31,11 @@ export default async function ControllerServicesJournalPage({
   const user = await getSessionUser();
   const { stationId: queryStationId } = await searchParams;
 
-  if (!user || (user.role !== 'CONTROLEUR' && user.role !== 'GERANT' && user.role !== 'PDG')) {
+  if (!user || !user.companyId || (user.role !== 'CONTROLEUR' && user.role !== 'GERANT' && user.role !== 'PDG')) {
     redirect('/login');
+  }
+  if (user.role === "GERANT" && !user.stationId) {
+    redirect("/login");
   }
 
   // 1. Logique de détermination de la station
@@ -98,7 +102,7 @@ export default async function ControllerServicesJournalPage({
               <div className="grid grid-cols-1 gap-3 mb-8">
                 <div className="bg-slate-50 p-4 rounded-2xl flex justify-between items-center group-hover:bg-slate-100 transition-colors">
                     <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Recette du Jour</p>
-                    <p className="text-sm font-black text-slate-900">{(Number(station.todayRevenue)).toLocaleString()} F</p>
+                    <p className="text-sm font-black text-slate-900"><CurrencyAmount amount={Number(station.todayRevenue)} /></p>
                 </div>
               </div>
 
@@ -119,7 +123,12 @@ export default async function ControllerServicesJournalPage({
   todayDate.setHours(0, 0, 0, 0);
 
   const [currentStation, stats] = await Promise.all([
-    db.query.stations.findFirst({ where: eq(stations.id, stationId) }),
+    db.query.stations.findFirst({
+      where: and(
+        eq(stations.id, stationId),
+        eq(stations.companyId, user.companyId),
+      ),
+    }),
     db.select({
         totalAmount: sql<number>`sum(${shifts.totalAmountCalculated})`,
         activeCount: sql<number>`count(*) filter (where ${shifts.status} = 'OPEN')`,
@@ -129,6 +138,7 @@ export default async function ControllerServicesJournalPage({
     .leftJoin(meterReadings, eq(shifts.id, meterReadings.shiftId))
     .where(and(eq(shifts.stationId, stationId), sql`${shifts.startTime} >= ${todayDate}`))
   ]);
+  if (!currentStation) return redirect("/controleur/services");
 
   const journalShifts = await db.query.shifts.findMany({
     where: eq(shifts.stationId, stationId),
@@ -163,7 +173,7 @@ export default async function ControllerServicesJournalPage({
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 lg:w-1/2">
            <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex flex-col justify-center">
               <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Ventes (Jour)</p>
-              <span className="text-lg font-black text-slate-900">{(Number(stats[0]?.totalAmount) || 0).toLocaleString()} F</span>
+              <span className="text-lg font-black text-slate-900"><CurrencyAmount amount={Number(stats[0]?.totalAmount) || 0} /></span>
            </div>
            <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex flex-col justify-center">
               <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Volume (Jour)</p>
@@ -203,7 +213,7 @@ export default async function ControllerServicesJournalPage({
 
               <div className="px-6 py-4 bg-slate-50/50 flex-1 flex justify-between items-center text-[10px] font-black uppercase">
                 <div>
-                  <p className="text-slate-400 mb-0.5">Recette (F)</p>
+                  <p className="text-slate-400 mb-0.5">Recette (<CurrencyCode />)</p>
                   <p className="text-slate-900 text-sm">{(Number(shift.totalAmountCalculated)).toLocaleString()}</p>
                 </div>
                 <div className="text-right">

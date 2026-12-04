@@ -16,9 +16,13 @@ import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Button } from "@/components/ui/button";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function ExpenseAuditPage() {
-  const expenses = await getExpenseAuditData();
+  const { expenses, summary } = await getExpenseAuditData();
+  const majorCategory = summary.majorCategory
+    ? `${summary.majorCategory.charAt(0).toLocaleUpperCase("fr-FR")}${summary.majorCategory.slice(1).toLocaleLowerCase("fr-FR")}`
+    : "Aucune";
 
   return (
     <div className="space-y-6 pb-12">
@@ -56,19 +60,19 @@ export default async function ExpenseAuditPage() {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
         <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Total Dépenses (Mois)</p>
-          <p className="text-2xl font-black text-slate-900">450 000 F</p>
+          <p className="text-2xl font-black text-slate-900"><CurrencyAmount amount={summary.monthlyTotal} /></p>
         </div>
         <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Catégorie Majeure</p>
-          <p className="text-2xl font-black text-blue-600">Entretien</p>
+          <p className="text-2xl font-black text-blue-600">{majorCategory}</p>
         </div>
         <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Justificatifs</p>
-          <p className="text-2xl font-black text-emerald-600">92%</p>
+          <p className="text-2xl font-black text-emerald-600">{summary.receiptPercentage}%</p>
         </div>
         <div className="bg-white p-6 rounded-3xl border border-rose-100 shadow-sm">
           <p className="text-[10px] font-black text-rose-400 uppercase tracking-widest mb-1">À Examiner</p>
-          <p className="text-2xl font-black text-rose-600">04</p>
+          <p className="text-2xl font-black text-rose-600">{summary.toReview.toLocaleString("fr-FR")}</p>
         </div>
       </div>
 
@@ -116,7 +120,7 @@ export default async function ExpenseAuditPage() {
                         <p className="text-[10px] text-slate-400">{expense.station?.name}</p>
                       </td>
                       <td className="px-6 py-4 text-right whitespace-nowrap">
-                        <p className="text-sm font-black text-slate-900">{Number(expense.amount).toLocaleString()} F</p>
+                        <p className="text-sm font-black text-slate-900"><CurrencyAmount amount={expense.amount} /></p>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-600 italic">
                         {expense.recordedBy?.name}
@@ -162,7 +166,7 @@ export default async function ExpenseAuditPage() {
            <div className="flex-1">
               <h3 className="text-lg font-black mb-1 italic">Règle d'audit des Dépenses</h3>
               <p className="text-rose-100/70 text-sm leading-relaxed">
-                Toute dépense supérieure à <b>50 000 FCFA</b> sans pièce jointe (scan facture ou reçu) doit être immédiatement signalée comme une <b>Anomalie Critique</b>. Le contrôleur doit valider la cohérence entre la catégorie de dépense et l'activité réelle de la station.
+                Toute dépense supérieure à <b><CurrencyAmount amount={50000} /></b> sans pièce jointe (scan facture ou reçu) doit être immédiatement signalée comme une <b>Anomalie Critique</b>. Le contrôleur doit valider la cohérence entre la catégorie de dépense et l'activité réelle de la station.
               </p>
            </div>
            <button className="bg-white text-rose-900 px-6 py-3 rounded-2xl font-black text-sm hover:bg-rose-50 transition-all shadow-lg">

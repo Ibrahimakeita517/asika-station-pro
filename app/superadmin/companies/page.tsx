@@ -1,31 +1,42 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Building2,
   Search,
-  Plus,
   MoreHorizontal,
   Filter,
   Download,
   Mail,
   Phone,
   Calendar,
-  ChevronRight,
   ShieldAlert,
   CheckCircle2,
-  Clock
+  Clock,
+  Loader2,
+  X,
+  UserRound,
 } from "lucide-react";
-import { getCompaniesList, updateCompanyStatus } from "@/app/actions/superadmin";
-import { CompanyModal } from "@/components/superadmin/CompanyModal";
-import { OnboardingWizard } from "@/components/superadmin/OnboardingWizard";
+import {
+  getActiveSubscriptionPlans,
+  getCompaniesList,
+  manageCompanySubscription,
+  updateCompanyStatus,
+} from "@/app/actions/superadmin";
+import CompanyAccessModal from "@/components/superadmin/CompanyAccessModal";
 
 export default function CompaniesPage() {
   const [companies, setCompanies] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+  const [managingCompany, setManagingCompany] = useState<any | null>(null);
+  const [subscriptionPlans, setSubscriptionPlans] = useState<any[]>([]);
+  const [subscriptionPlanId, setSubscriptionPlanId] = useState("");
+  const [subscriptionExpiresOn, setSubscriptionExpiresOn] = useState("");
+  const [billingIntervalMonths, setBillingIntervalMonths] = useState("1");
+  const [savingSubscription, setSavingSubscription] = useState(false);
+  const [accessCompany, setAccessCompany] = useState<any | null>(null);
 
   useEffect(() => {
     loadCompanies();
@@ -43,7 +54,10 @@ export default function CompaniesPage() {
     }
   }
 
-  const handleStatusChange = async (id: string, newStatus: string) => {
+  const handleStatusChange = async (
+    id: string,
+    newStatus: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED",
+  ) => {
     if (confirm(`Changer le statut en ${newStatus} ?`)) {
       try {
         await updateCompanyStatus(id, newStatus);
@@ -51,6 +65,60 @@ export default function CompaniesPage() {
       } catch (error) {
         alert("Erreur lors du changement de statut");
       }
+    }
+  };
+
+  const openSubscriptionManagement = async (company: any) => {
+    try {
+      const activePlans = await getActiveSubscriptionPlans();
+      if (activePlans.length === 0) {
+        alert("Aucune formule active n'est disponible.");
+        return;
+      }
+
+      const currentPlan = activePlans.find((plan) =>
+        plan.id === company.currentSubscription?.planId
+      ) ?? activePlans[0];
+      const currentEndDate = company.currentSubscription?.endDate
+        ? new Date(company.currentSubscription.endDate)
+        : null;
+      const suggestedEndDate = currentEndDate && currentEndDate.getTime() > Date.now()
+        ? currentEndDate
+        : new Date(Date.now() + currentPlan.durationDays * 24 * 60 * 60 * 1000);
+
+      setSubscriptionPlans(activePlans);
+      setSubscriptionPlanId(currentPlan.id);
+      setSubscriptionExpiresOn(suggestedEndDate.toISOString().slice(0, 10));
+      setBillingIntervalMonths(
+        [1, 5, 12].includes(company.currentSubscription?.billingIntervalMonths)
+          ? String(company.currentSubscription.billingIntervalMonths)
+          : "1",
+      );
+      setManagingCompany(company);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Impossible de charger les formules.");
+    }
+  };
+
+  const handleSubscriptionSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!managingCompany) return;
+
+    setSavingSubscription(true);
+    try {
+      await manageCompanySubscription({
+        companyId: managingCompany.id,
+        planId: subscriptionPlanId,
+        expiresOn: subscriptionExpiresOn,
+        billingIntervalMonths: Number(billingIntervalMonths),
+      });
+      setManagingCompany(null);
+      await loadCompanies();
+      alert("L'abonnement de l'entreprise a été mis à jour.");
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Impossible de mettre à jour l'abonnement.");
+    } finally {
+      setSavingSubscription(false);
     }
   };
 
@@ -77,34 +145,15 @@ export default function CompaniesPage() {
           <p className="text-neutral-500 font-medium">Consultez et gérez les entreprises clientes de STATION PRO</p>
         </div>
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => setIsOnboardingOpen(true)}
-            className="flex items-center gap-2 px-5 py-3 text-xs font-black uppercase tracking-widest text-neutral-600 bg-white border-2 border-neutral-100 rounded-2xl hover:bg-neutral-50 transition-all"
-          >
-            <Plus className="h-4 w-4" />
-            Onboarding Complet
-          </button>
-          <button
-            onClick={() => setIsModalOpen(true)}
+          <Link
+            href="/superadmin/companies/new"
             className="flex items-center gap-2 px-6 py-3 text-xs font-black uppercase tracking-widest text-white bg-orange-600 rounded-2xl hover:bg-orange-700 transition-all shadow-xl shadow-orange-900/20"
           >
             <Building2 className="h-4 w-4" />
-            Simple Entreprise
-          </button>
+            Nouvelle entreprise
+          </Link>
         </div>
       </div>
-
-      <CompanyModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        onSuccess={loadCompanies}
-      />
-
-      <OnboardingWizard
-        isOpen={isOnboardingOpen}
-        onClose={() => setIsOnboardingOpen(false)}
-        onSuccess={loadCompanies}
-      />
 
       {/* Filters & Search */}
       <div className="bg-white p-5 rounded-[2rem] shadow-sm border border-neutral-100 flex flex-col md:flex-row gap-4">
@@ -186,7 +235,9 @@ export default function CompaniesPage() {
                       {company.currentSubscription ? (
                         <div>
                           <p className="text-sm font-black text-neutral-900 uppercase tracking-tighter">{company.currentSubscription.plan.name}</p>
-                          <p className="text-[10px] text-neutral-400 font-bold uppercase mt-0.5">Exp : {new Date(company.currentSubscription.endDate).toLocaleDateString()}</p>
+                          <p className="text-[10px] text-neutral-400 font-bold uppercase mt-0.5">
+                            {company.currentSubscription.billingIntervalMonths} mois · Exp : {new Date(company.currentSubscription.endDate).toLocaleDateString()}
+                          </p>
                         </div>
                       ) : (
                         <span className="text-[10px] text-neutral-400 font-black uppercase italic tracking-widest">Aucun plan</span>
@@ -206,16 +257,31 @@ export default function CompaniesPage() {
                           >
                             Suspendre
                           </button>
-                        ) : (
+                        ) : company.status === "SUSPENDED" ? (
                           <button
                             onClick={() => handleStatusChange(company.id, "ACTIVE")}
                             className="px-4 py-2 text-[9px] font-black text-emerald-600 bg-emerald-50 border border-emerald-100 rounded-xl hover:bg-emerald-100 uppercase tracking-widest transition-all"
                           >
                             Activer
                           </button>
+                        ) : null}
+                        {new Set(["TRIAL", "ACTIVE", "EXPIRED"]).has(company.status) && (
+                          <button
+                            onClick={() => void openSubscriptionManagement(company)}
+                            className="px-4 py-2 text-[9px] font-black text-orange-700 bg-orange-50 border border-orange-100 rounded-xl hover:bg-orange-100 uppercase tracking-widest transition-all"
+                          >
+                            {company.status === "TRIAL"
+                              ? "Arrêter l'essai"
+                              : "Renouveler / changer"}
+                          </button>
                         )}
-                        <button className="p-2.5 text-neutral-400 hover:text-orange-600 hover:bg-orange-50 rounded-xl transition-all border border-transparent hover:border-orange-100">
-                          <ChevronRight className="h-5 w-5" />
+                        <button
+                          type="button"
+                          onClick={() => setAccessCompany(company)}
+                          className="flex items-center gap-2 rounded-xl border border-orange-100 bg-orange-50 px-3 py-2.5 text-[9px] font-black uppercase tracking-widest text-orange-700 transition-all hover:bg-orange-100"
+                        >
+                          <UserRound className="h-4 w-4" />
+                          Gérer accès
                         </button>
                       </div>
                     </td>
@@ -226,6 +292,123 @@ export default function CompaniesPage() {
           </div>
         )}
       </div>
+
+      {managingCompany && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="company-subscription-title"
+            className="w-full max-w-xl rounded-3xl bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-neutral-100 px-6 py-5">
+              <div>
+                <h2 id="company-subscription-title" className="text-lg font-black text-neutral-900">
+                  {managingCompany.status === "TRIAL"
+                    ? "Arrêter l'essai et activer un abonnement"
+                    : "Renouveler ou changer la formule"}
+                </h2>
+                <p className="mt-1 text-xs font-medium text-neutral-500">{managingCompany.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManagingCompany(null)}
+                disabled={savingSubscription}
+                aria-label="Fermer"
+                className="rounded-xl p-2 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubscriptionSubmit} className="space-y-5 p-6">
+              <div>
+                <label htmlFor="company-subscription-plan" className="mb-1.5 block text-sm font-bold text-neutral-700">
+                  Formule
+                </label>
+                <select
+                  id="company-subscription-plan"
+                  value={subscriptionPlanId}
+                  onChange={(event) => setSubscriptionPlanId(event.target.value)}
+                  required
+                  className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                >
+                  {subscriptionPlans.map((plan) => (
+                    <option key={plan.id} value={plan.id}>
+                      {plan.name} · {Number(plan.price).toLocaleString("fr-FR")} FCFA
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="company-subscription-expiry" className="mb-1.5 block text-sm font-bold text-neutral-700">
+                    Date d'expiration
+                  </label>
+                  <input
+                    id="company-subscription-expiry"
+                    type="date"
+                    min={new Date().toISOString().slice(0, 10)}
+                    value={subscriptionExpiresOn}
+                    onChange={(event) => setSubscriptionExpiresOn(event.target.value)}
+                    required
+                    className="w-full rounded-xl border border-neutral-200 px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="company-subscription-interval" className="mb-1.5 block text-sm font-bold text-neutral-700">
+                    Durée de facturation
+                  </label>
+                  <select
+                    id="company-subscription-interval"
+                    value={billingIntervalMonths}
+                    onChange={(event) => setBillingIntervalMonths(event.target.value)}
+                    className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  >
+                    <option value="1">1 mois</option>
+                    <option value="5">5 mois</option>
+                    <option value="12">12 mois</option>
+                  </select>
+                </div>
+              </div>
+
+              <p className="rounded-xl bg-amber-50 p-4 text-xs font-medium text-amber-800">
+                Cette opération prend effet immédiatement. L'ancien abonnement et ses paiements restent dans l'historique.
+              </p>
+
+              <div className="flex justify-end gap-3 border-t border-neutral-100 pt-5">
+                <button
+                  type="button"
+                  onClick={() => setManagingCompany(null)}
+                  disabled={savingSubscription}
+                  className="rounded-xl border border-neutral-200 px-5 py-3 text-sm font-bold text-neutral-600 hover:bg-neutral-50 disabled:opacity-50"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSubscription || subscriptionPlans.length === 0}
+                  className="flex items-center gap-2 rounded-xl bg-orange-600 px-5 py-3 text-sm font-black text-white hover:bg-orange-700 disabled:opacity-60"
+                >
+                  {savingSubscription && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Enregistrer l'abonnement
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {accessCompany && (
+        <CompanyAccessModal
+          company={{ id: accessCompany.id, name: accessCompany.name }}
+          onClose={() => {
+            setAccessCompany(null);
+            void loadCompanies();
+          }}
+        />
+      )}
     </div>
   );
 }

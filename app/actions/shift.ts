@@ -1,15 +1,51 @@
 "use server";
 
 import { db } from "@/db";
-import { shifts, meterReadings, nozzles, pumps, users, handovers, fuelPrices, anomalies } from "@/db/schema";
-import { eq, and, desc } from "drizzle-orm";
+import { shifts, meterReadings, nozzles, pumps, users, handovers, fuelPrices, anomalies, stations } from "@/db/schema";
+import { eq, and, desc, inArray, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { calculateVente } from "@/lib/calculations";
+import { requireTenantStation, type TenantStationContext } from "@/lib/tenant-security";
+
+type PompisteSessionUser = TenantStationContext["user"];
+
+async function requirePompiste(): Promise<PompisteSessionUser> {
+  return (await requireTenantStation(
+    ["POMPISTE"],
+    undefined,
+    "Accès réservé au pompiste de l'entreprise.",
+  )).user;
+}
+
+async function assertPompisteStation(stationId: string) {
+  const user = await requirePompiste();
+  if (stationId !== user.stationId) {
+    throw new Error("Cette station n'appartient pas à votre compte.");
+  }
+  return user;
+}
+
+async function stationOwnsNozzles(stationId: string, nozzleIds: string[]) {
+  const uniqueNozzleIds = new Set(nozzleIds);
+  if (uniqueNozzleIds.size !== nozzleIds.length) return false;
+  if (uniqueNozzleIds.size === 0) return true;
+
+  const authorizedNozzles = await db.select({ id: nozzles.id })
+    .from(nozzles)
+    .innerJoin(pumps, eq(nozzles.pumpId, pumps.id))
+    .where(and(
+      inArray(nozzles.id, [...uniqueNozzleIds]),
+      eq(pumps.stationId, stationId),
+    ));
+
+  return authorizedNozzles.length === uniqueNozzleIds.size;
+}
 
 /**
  * Récupère les prix actuels pour une station
  */
 export async function getCurrentStationPrices(stationId: string) {
+  await assertPompisteStation(stationId);
   const result = await db.query.fuelPrices.findMany({
     where: eq(fuelPrices.stationId, stationId),
     orderBy: [desc(fuelPrices.activeFrom)],
@@ -29,6 +65,7 @@ export async function getCurrentStationPrices(stationId: string) {
  * Récupère les pompes et pistolets disponibles pour une station
  */
 export async function getAvailablePumps(stationId: string) {
+  await assertPompisteStation(stationId);
   const result = await db.query.pumps.findMany({
     where: eq(pumps.stationId, stationId),
     with: {
@@ -47,6 +84,23 @@ export async function startShift(data: {
   selections: { nozzleId: string; startIndex: string; fuelPrice: string }[];
 }) {
   try {
+    const user = await assertPompisteStation(data.stationId);
+    if (data.pompisteId !== user.id || data.selections.length === 0) {
+      return { success: false, error: "Les informations du service sont invalides." };
+    }
+
+    const selectedNozzleIds = data.selections.map((selection) => selection.nozzleId);
+    const authorizedNozzles = await db.select({ id: nozzles.id })
+      .from(nozzles)
+      .innerJoin(pumps, eq(nozzles.pumpId, pumps.id))
+      .where(and(
+        inArray(nozzles.id, selectedNozzleIds),
+        eq(pumps.stationId, user.stationId),
+      ));
+    if (authorizedNozzles.length !== selectedNozzleIds.length) {
+      return { success: false, error: "Un ou plusieurs pistolets ne sont pas dans votre station." };
+    }
+
     // 1. Créer le shift
     const [newShift] = await db.insert(shifts).values({
       pompisteId: data.pompisteId,
@@ -91,19 +145,33 @@ export async function startShift(data: {
  * Récupère le service actif d'un pompiste
  */
 export async function getActiveShift(pompisteId: string) {
-  return await db.query.shifts.findFirst({
+  const user = await requirePompiste();
+  if (pompisteId !== user.id) return null;
+  const activeShift = await db.query.shifts.findFirst({
     where: and(
-      eq(shifts.pompisteId, pompisteId),
+      eq(shifts.pompisteId, user.id),
+      eq(shifts.stationId, user.stationId),
       eq(shifts.status, "OPEN")
     ),
     with: {
       meterReadings: {
         with: {
-          nozzle: true
+          nozzle: {
+            with: {
+              pump: true,
+            },
+          },
         }
       }
     }
   });
+  if (!activeShift) return null;
+  return {
+    ...activeShift,
+    meterReadings: activeShift.meterReadings.filter(
+      (reading) => reading.nozzle.pump.stationId === user.stationId,
+    ),
+  };
 }
 
 /**
@@ -111,6 +179,19 @@ export async function getActiveShift(pompisteId: string) {
  */
 export async function closeShift(shiftId: string, readings: { nozzleId: string; endIndex: string }[], isHandover = false) {
   try {
+    const user = await requirePompiste();
+    const shift = await db.query.shifts.findFirst({
+      where: and(
+        eq(shifts.id, shiftId),
+        eq(shifts.pompisteId, user.id),
+        eq(shifts.stationId, user.stationId),
+      ),
+    });
+    if (!shift) return { success: false, error: "Service introuvable pour votre compte." };
+    if (!await stationOwnsNozzles(user.stationId, readings.map((reading) => reading.nozzleId))) {
+      return { success: false, error: "Un ou plusieurs pistolets ne sont pas dans votre station." };
+    }
+
     let totalShiftAmount = 0;
 
     for (const reading of readings) {
@@ -137,12 +218,21 @@ export async function closeShift(shiftId: string, readings: { nozzleId: string; 
           amount: amount.toString(),
           isHandover: isHandover, // Marqué comme passation si c'est le cas
         })
-        .where(eq(meterReadings.id, startReading.id));
+        .where(and(
+          eq(meterReadings.id, startReading.id),
+          eq(meterReadings.shiftId, shiftId),
+          eq(meterReadings.nozzleId, reading.nozzleId),
+        ));
 
       // 4. Mettre à jour le dernier index du pistolet pour la station (La source de vérité)
       await db.update(nozzles)
         .set({ lastIndex: reading.endIndex })
-        .where(eq(nozzles.id, reading.nozzleId));
+        .where(and(
+          eq(nozzles.id, reading.nozzleId),
+          inArray(nozzles.pumpId, db.select({ id: pumps.id })
+            .from(pumps)
+            .where(eq(pumps.stationId, user.stationId))),
+        ));
     }
 
     // 5. Fermer le shift
@@ -152,7 +242,11 @@ export async function closeShift(shiftId: string, readings: { nozzleId: string; 
         endTime: new Date(),
         totalAmountCalculated: totalShiftAmount.toString()
       })
-      .where(eq(shifts.id, shiftId));
+      .where(and(
+        eq(shifts.id, shiftId),
+        eq(shifts.pompisteId, user.id),
+        eq(shifts.stationId, user.stationId),
+      ));
 
     revalidatePath("/dashboard");
     return { success: true };
@@ -167,6 +261,19 @@ export async function closeShift(shiftId: string, readings: { nozzleId: string; 
  */
 export async function updateReadings(shiftId: string, readings: { nozzleId: string; endIndex: string }[]) {
   try {
+    const user = await requirePompiste();
+    const shift = await db.query.shifts.findFirst({
+      where: and(
+        eq(shifts.id, shiftId),
+        eq(shifts.pompisteId, user.id),
+        eq(shifts.stationId, user.stationId),
+      ),
+    });
+    if (!shift) return { success: false, error: "Service introuvable pour votre compte." };
+    if (!await stationOwnsNozzles(user.stationId, readings.map((reading) => reading.nozzleId))) {
+      return { success: false, error: "Un ou plusieurs pistolets ne sont pas dans votre station." };
+    }
+
     let totalShiftAmount = 0;
 
     for (const reading of readings) {
@@ -188,7 +295,11 @@ export async function updateReadings(shiftId: string, readings: { nozzleId: stri
           litersSold: liters.toString(),
           amount: amount.toString(),
         })
-        .where(eq(meterReadings.id, startReading.id));
+        .where(and(
+          eq(meterReadings.id, startReading.id),
+          eq(meterReadings.shiftId, shiftId),
+          eq(meterReadings.nozzleId, reading.nozzleId),
+        ));
     }
 
     // On met à jour le montant total calculé du shift en cours
@@ -196,7 +307,11 @@ export async function updateReadings(shiftId: string, readings: { nozzleId: stri
       .set({
         totalAmountCalculated: totalShiftAmount.toString()
       })
-      .where(eq(shifts.id, shiftId));
+      .where(and(
+        eq(shifts.id, shiftId),
+        eq(shifts.pompisteId, user.id),
+        eq(shifts.stationId, user.stationId),
+      ));
 
     revalidatePath("/dashboard");
     return { success: true };
@@ -212,8 +327,13 @@ import { sendPushNotification } from "@/lib/push/notifications";
  */
 export async function initiateHandover(shiftId: string, readings: { nozzleId: string; endIndex: string }[], notes?: string) {
   try {
+    const user = await requirePompiste();
     const shift = await db.query.shifts.findFirst({
-      where: eq(shifts.id, shiftId),
+      where: and(
+        eq(shifts.id, shiftId),
+        eq(shifts.pompisteId, user.id),
+        eq(shifts.stationId, user.stationId),
+      ),
       with: { pompiste: true }
     });
 
@@ -234,6 +354,7 @@ export async function initiateHandover(shiftId: string, readings: { nozzleId: st
     const stationManagers = await db.query.users.findMany({
       where: and(
         eq(users.stationId, shift.stationId),
+        eq(users.companyId, user.companyId),
         eq(users.role, "GERANT")
       )
     });
@@ -264,15 +385,27 @@ export async function acceptHandover(
   verifications: { nozzleId: string, observedIndex: string }[]
 ) {
   try {
+    const user = await requirePompiste();
+    if (incomingPompisteId !== user.id) {
+      return { success: false, error: "Vous ne pouvez accepter une passation que pour votre compte." };
+    }
+
     const handover = await db.query.handovers.findFirst({
-      where: eq(handovers.id, handoverId),
+      where: and(
+        eq(handovers.id, handoverId),
+        eq(handovers.status, "PENDING"),
+      ),
       with: {
         outgoingShift: {
           with: {
             pompiste: true,
             meterReadings: {
               with: {
-                nozzle: true
+                nozzle: {
+                  with: {
+                    pump: true,
+                  },
+                },
               }
             },
             station: true
@@ -281,17 +414,24 @@ export async function acceptHandover(
       }
     });
 
-    if (!handover || handover.status !== "PENDING") {
+    if (
+      !handover ||
+      handover.status !== "PENDING" ||
+      handover.outgoingShift.stationId !== user.stationId
+    ) {
       return { success: false, error: "Passation introuvable ou déjà complétée." };
     }
 
-    const outgoingShift = (handover as any).outgoingShift;
+    const outgoingShift = handover.outgoingShift;
+    const stationReadings = outgoingShift.meterReadings.filter(
+      (reading) => reading.nozzle.pump.stationId === user.stationId,
+    );
     const selectedNozzleIds = verifications.map(v => v.nozzleId);
     let anomalyDetected = false;
 
     // 1. Vérification des écarts (Validation Croisée)
     for (const verification of verifications) {
-      const reading = outgoingShift.meterReadings.find((mr: any) => mr.nozzleId === verification.nozzleId);
+      const reading = stationReadings.find((mr) => mr.nozzleId === verification.nozzleId);
       if (reading && reading.endIndex !== verification.observedIndex) {
         anomalyDetected = true;
         // CRÉATION D'UNE ANOMALIE POUR LE GÉRANT
@@ -313,7 +453,11 @@ export async function acceptHandover(
     if (anomalyDetected) {
       // Notifier le gérant de l'anomalie
       const managers = await db.query.users.findMany({
-        where: and(eq(users.stationId, outgoingShift.stationId), eq(users.role, "GERANT"))
+        where: and(
+          eq(users.stationId, outgoingShift.stationId),
+          eq(users.companyId, user.companyId),
+          eq(users.role, "GERANT"),
+        ),
       });
       for (const m of managers) {
         await sendPushNotification(m.id, {
@@ -325,13 +469,16 @@ export async function acceptHandover(
     }
 
     // 2. Préparer les sélections (Héritage forcé de l'index de fin du sortant)
-    const selections = outgoingShift.meterReadings
-      .filter((mr: any) => selectedNozzleIds.includes(mr.nozzleId))
-      .map((mr: any) => ({
-        nozzleId: mr.nozzleId,
-        startIndex: mr.endIndex, // HÉRITAGE STRICT
-        fuelPrice: mr.fuelPrice
-      }));
+    const selections = stationReadings.flatMap((reading) => {
+      if (!selectedNozzleIds.includes(reading.nozzleId) || reading.endIndex === null) {
+        return [];
+      }
+      return [{
+        nozzleId: reading.nozzleId,
+        startIndex: reading.endIndex,
+        fuelPrice: reading.fuelPrice,
+      }];
+    });
 
     if (selections.length === 0) {
         return { success: false, error: "Veuillez sélectionner au moins un pistolet à reprendre." };
@@ -367,26 +514,78 @@ export async function acceptHandover(
  * Récupère l'historique des services d'un pompiste
  */
 export async function getShiftHistory(pompisteId: string) {
+  const user = await requirePompiste();
+  if (pompisteId !== user.id) return [];
   return await db.query.shifts.findMany({
-    where: eq(shifts.pompisteId, pompisteId),
+    where: and(
+      eq(shifts.pompisteId, user.id),
+      eq(shifts.stationId, user.stationId),
+    ),
     with: {
       meterReadings: {
         with: {
-          nozzle: true
+          nozzle: {
+            with: {
+              pump: true,
+            },
+          },
         }
       }
     },
     orderBy: [desc(shifts.startTime)],
     limit: 50
-  });
+  }).then((history) => history.map((shift) => ({
+    ...shift,
+    meterReadings: shift.meterReadings.filter(
+      (reading) => reading.nozzle.pump.stationId === user.stationId,
+    ),
+  })));
+}
+
+export async function getPompisteSalesSummary() {
+  const user = await requirePompiste();
+  const shiftFilter = and(
+      eq(shifts.pompisteId, user.id),
+      eq(shifts.stationId, user.stationId),
+      ne(shifts.status, "OPEN"),
+  );
+  const [[shiftTotals], [readingTotals]] = await Promise.all([
+    db.select({
+      totalAmount: sql<string>`coalesce(sum(coalesce(${shifts.totalAmountCalculated}, 0)), 0)::text`,
+      shiftCount: sql<number>`count(*)::int`,
+    }).from(shifts).where(shiftFilter),
+    db.select({
+      totalLiters: sql<string>`coalesce(sum(${meterReadings.litersSold}), 0)::text`,
+    }).from(meterReadings)
+      .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
+      .innerJoin(nozzles, eq(meterReadings.nozzleId, nozzles.id))
+      .innerJoin(pumps, eq(nozzles.pumpId, pumps.id))
+      .where(and(shiftFilter, eq(pumps.stationId, user.stationId))),
+  ]);
+
+  return {
+    totalAmount: Number(shiftTotals?.totalAmount || 0),
+    totalLiters: Number(readingTotals?.totalLiters || 0),
+    shiftCount: Number(shiftTotals?.shiftCount || 0),
+  };
 }
 
 /**
  * Récupère les passations en attente pour une station, avec filtrage par pompe assignée
  */
-export async function getPendingHandovers(stationId: string, assignedPumpId?: string | null) {
+export async function getPendingHandovers(stationId: string, _assignedPumpId?: string | null) {
+  const user = await assertPompisteStation(stationId);
+  const pendingIds = await db.select({ id: handovers.id })
+    .from(handovers)
+    .innerJoin(shifts, eq(handovers.outgoingShiftId, shifts.id))
+    .where(and(
+      eq(handovers.status, "PENDING"),
+      eq(shifts.stationId, user.stationId),
+    ));
+  if (pendingIds.length === 0) return [];
+
   const results = await db.query.handovers.findMany({
-    where: eq(handovers.status, "PENDING"),
+    where: inArray(handovers.id, pendingIds.map((handover) => handover.id)),
     with: {
       outgoingShift: {
         with: {
@@ -395,7 +594,7 @@ export async function getPendingHandovers(stationId: string, assignedPumpId?: st
             with: {
               nozzle: {
                 with: {
-                  pump: true
+                  pump: true,
                 }
               }
             }
@@ -407,12 +606,25 @@ export async function getPendingHandovers(stationId: string, assignedPumpId?: st
   });
 
   // Filtrage manuel par station (via le shift sortant)
-  let stationHandovers = results.filter(h => h.outgoingShift.stationId === stationId);
+  let stationHandovers = results
+    .filter((handover) =>
+      handover.outgoingShift.stationId === user.stationId &&
+      handover.outgoingShift.pompiste.companyId === user.companyId
+    )
+    .map((handover) => ({
+      ...handover,
+      outgoingShift: {
+        ...handover.outgoingShift,
+        meterReadings: handover.outgoingShift.meterReadings.filter(
+          (reading) => reading.nozzle.pump.stationId === user.stationId,
+        ),
+      },
+    }));
 
   // Si le pompiste est affecté à une pompe spécifique, il ne voit que celle-là
-  if (assignedPumpId) {
+  if (user.assignedPumpId) {
     stationHandovers = stationHandovers.filter(h =>
-      h.outgoingShift.meterReadings.some(mr => (mr.nozzle as any).pumpId === assignedPumpId)
+      h.outgoingShift.meterReadings.some(mr => mr.nozzle.pumpId === user.assignedPumpId)
     );
   }
 

@@ -1,40 +1,52 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Users,
   Building2,
-  CreditCard,
   TrendingUp,
   AlertCircle,
   MapPin,
   ChevronRight,
-  ArrowUpRight,
-  ArrowDownRight,
   Clock,
-  DollarSign,
   ShieldCheck,
-  Database
+  Database,
+  RefreshCw
 } from "lucide-react";
-import { getSuperAdminStats } from "@/app/actions/superadmin";
+import { getPlatformHealth, getSuperAdminStats } from "@/app/actions/superadmin";
 
 export default function SuperAdminDashboard() {
   const [stats, setStats] = useState<any>(null);
+  const [health, setHealth] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+
+  const loadDashboard = useCallback(async () => {
+    setRefreshing(true);
+    setError("");
+    try {
+      const [dashboardStats, platformHealth] = await Promise.all([
+        getSuperAdminStats(selectedYear),
+        getPlatformHealth(),
+      ]);
+      setStats(dashboardStats);
+      setHealth(platformHealth);
+    } catch (loadError) {
+      console.error("Failed to load superadmin dashboard", loadError);
+      setError(loadError instanceof Error ? loadError.message : "Impossible de charger le tableau de bord.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [selectedYear]);
 
   useEffect(() => {
-    async function loadStats() {
-      try {
-        const data = await getSuperAdminStats();
-        setStats(data);
-      } catch (error) {
-        console.error("Failed to load stats", error);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadStats();
-  }, []);
+    void loadDashboard();
+    const intervalId = window.setInterval(() => void loadDashboard(), 60_000);
+    return () => window.clearInterval(intervalId);
+  }, [loadDashboard]);
 
   if (loading) {
     return (
@@ -55,39 +67,31 @@ export default function SuperAdminDashboard() {
   const statCards = [
     {
       title: "Entreprises",
-      value: stats?.totalCompanies || 0,
-      subValue: `${stats?.activeCompanies || 0} actives`,
+      value: stats ? stats.totalCompanies : "—",
+      subValue: stats ? `${stats.activeCompanies} actives sur ${stats.totalCompanies}` : "Données indisponibles",
       icon: Building2,
       color: "bg-orange-600",
-      trend: "+12%",
-      trendUp: true
     },
     {
       title: "Stations Totales",
-      value: stats?.totalStations || 0,
-      subValue: "Dans 12 pays",
+      value: stats ? stats.totalStations : "—",
+      subValue: stats ? `${stats.totalUsers} utilisateurs enregistrés` : "Données indisponibles",
       icon: MapPin,
       color: "bg-[#171717]",
-      trend: "+5%",
-      trendUp: true
     },
     {
       title: "Chiffre d'Affaires",
-      value: `${(parseFloat(stats?.totalRevenue || "0") / 1000000).toFixed(1)}M`,
-      subValue: "FCFA total cumulé",
+      value: stats ? Number(stats.totalRevenue).toLocaleString("fr-FR") : "—",
+      subValue: stats ? "FCFA confirmés, cumulés" : "Données indisponibles",
       icon: TrendingUp,
       color: "bg-orange-600",
-      trend: "+18%",
-      trendUp: true
     },
     {
       title: "Paiements en attente",
-      value: stats?.pendingPayments || 0,
-      subValue: "À vérifier",
+      value: stats ? stats.pendingPayments : "—",
+      subValue: stats ? "À vérifier" : "Données indisponibles",
       icon: Clock,
       color: "bg-[#171717]",
-      trend: "-2",
-      trendUp: false
     }
   ];
 
@@ -98,6 +102,13 @@ export default function SuperAdminDashboard() {
         <p className="text-neutral-500 font-medium">Vue d'ensemble de la plateforme STATION PRO</p>
       </div>
 
+      {error && (
+        <div role="alert" className="flex items-center justify-between gap-4 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-700">
+          <span>{error}</span>
+          <button onClick={() => void loadDashboard()} className="shrink-0 underline">Réessayer</button>
+        </div>
+      )}
+
       {/* Main Stats Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {statCards.map((stat, index) => (
@@ -105,10 +116,6 @@ export default function SuperAdminDashboard() {
             <div className="flex items-start justify-between">
               <div className={`p-4 rounded-2xl text-white ${stat.color} shadow-lg shadow-orange-900/10 group-hover:scale-110 transition-transform`}>
                 <stat.icon className="h-6 w-6" />
-              </div>
-              <div className={`flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full ${stat.trendUp ? 'bg-orange-50 text-orange-600' : 'bg-neutral-50 text-neutral-600'}`}>
-                {stat.trendUp ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-                {stat.trend}
               </div>
             </div>
             <div className="mt-6">
@@ -129,9 +136,15 @@ export default function SuperAdminDashboard() {
           <div className="bg-white p-8 rounded-[2.5rem] shadow-sm border border-neutral-100">
             <div className="flex items-center justify-between mb-8">
               <h2 className="text-xl font-black text-neutral-900">Évolution des revenus (12 mois)</h2>
-              <select className="text-xs font-bold border-neutral-200 rounded-xl focus:ring-orange-500 bg-neutral-50 p-2 outline-none">
-                <option>ANNÉE 2026</option>
-                <option>ANNÉE 2025</option>
+              <select
+                aria-label="Année des revenus"
+                value={selectedYear}
+                onChange={(event) => setSelectedYear(Number(event.target.value))}
+                className="text-xs font-bold border-neutral-200 rounded-xl focus:ring-orange-500 bg-neutral-50 p-2 outline-none"
+              >
+                {Array.from({ length: 5 }, (_, index) => new Date().getFullYear() - index).map((year) => (
+                  <option key={year} value={year}>ANNÉE {year}</option>
+                ))}
               </select>
             </div>
             <div className="h-64 flex items-end justify-between gap-3 px-2">
@@ -157,7 +170,7 @@ export default function SuperAdminDashboard() {
                 })
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-neutral-300 font-black uppercase text-[10px] tracking-widest italic">
-                  Aucune donnée de revenu confirmée
+                  {stats ? "Aucune donnée de revenu confirmée" : "Données indisponibles"}
                 </div>
               )}
             </div>
@@ -167,9 +180,9 @@ export default function SuperAdminDashboard() {
           <div className="bg-white rounded-[2.5rem] shadow-sm border border-neutral-100 overflow-hidden">
             <div className="p-8 border-b border-neutral-100 flex items-center justify-between">
               <h2 className="text-xl font-black text-neutral-900">Derniers Paiements</h2>
-              <button className="text-orange-600 text-xs font-black hover:text-orange-700 flex items-center gap-1 uppercase tracking-widest">
+              <Link href="/superadmin/payments" className="text-orange-600 text-xs font-black hover:text-orange-700 flex items-center gap-1 uppercase tracking-widest">
                 Voir tout <ChevronRight className="h-4 w-4" />
-              </button>
+              </Link>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left">
@@ -260,12 +273,14 @@ export default function SuperAdminDashboard() {
             <h2 className="text-xl font-black text-neutral-900 mb-8">Santé Plateforme</h2>
             <div className="space-y-6">
               <div className="flex items-center gap-4">
-                <div className="h-12 w-12 rounded-2xl bg-orange-50 flex items-center justify-center text-orange-600 shadow-sm">
+                <div className={`h-12 w-12 rounded-2xl flex items-center justify-center shadow-sm ${health ? "bg-emerald-50 text-emerald-600" : "bg-neutral-100 text-neutral-500"}`}>
                   <ShieldCheck className="h-6 w-6" />
                 </div>
                 <div>
-                  <p className="text-sm font-black text-neutral-900">Systèmes Opérationnels</p>
-                  <p className="text-[10px] text-orange-600 font-black uppercase">99.9% Uptime</p>
+                  <p className="text-sm font-black text-neutral-900">Base de données</p>
+                  <p className={`text-[10px] font-black uppercase ${health ? "text-emerald-600" : "text-neutral-500"}`}>
+                    {health ? `Connexion vérifiée · ${health.databaseLatencyMs} ms` : loading ? "Vérification en cours…" : "État non disponible"}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-4">
@@ -274,7 +289,11 @@ export default function SuperAdminDashboard() {
                 </div>
                 <div>
                   <p className="text-sm font-black text-neutral-900">Sauvegarde</p>
-                  <p className="text-[10px] text-neutral-500 font-black uppercase tracking-widest">Effectuée il y a 2h</p>
+                  <p className="text-[10px] text-neutral-500 font-black uppercase tracking-widest">
+                    {health?.latestBackupAt
+                      ? `Dernière trace : ${new Date(health.latestBackupAt).toLocaleString("fr-FR")}`
+                      : "Aucune sauvegarde consignée"}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-4">
@@ -283,13 +302,27 @@ export default function SuperAdminDashboard() {
                 </div>
                 <div>
                   <p className="text-sm font-black text-neutral-900">Sécurité</p>
-                  <p className="text-[10px] text-orange-500 font-black uppercase tracking-widest">3 tentatives bloquées</p>
+                  <p className="text-[10px] text-orange-500 font-black uppercase tracking-widest">
+                    {health ? `${health.blockedLoginsLast24Hours} refus de connexion (24 h)` : "Données non disponibles"}
+                  </p>
+                  <p className="text-[9px] text-neutral-400 font-bold uppercase">Identifiant, compte ou mot de passe invalide</p>
                 </div>
               </div>
             </div>
-            <button className="mt-10 w-full py-5 bg-[#171717] text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-colors shadow-xl">
-              Journal de sécurité
-            </button>
+            <div className="mt-10 flex gap-3">
+              <Link href="/superadmin/audit" className="flex-1 py-5 bg-[#171717] text-center text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-colors shadow-xl">
+                Journal de sécurité
+              </Link>
+              <button
+                type="button"
+                onClick={() => void loadDashboard()}
+                disabled={refreshing}
+                aria-label="Actualiser le tableau de bord"
+                className="px-5 bg-neutral-100 text-neutral-700 rounded-2xl hover:bg-neutral-200 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+              </button>
+            </div>
           </div>
         </div>
       </div>

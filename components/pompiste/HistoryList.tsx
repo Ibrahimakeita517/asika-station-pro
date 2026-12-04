@@ -1,8 +1,8 @@
 "use client";
 
 import { History, Calendar, Clock, Fuel, ChevronRight } from "lucide-react";
-import { formatFCFA, formatDate } from "@/lib/utils";
 import { cn } from "@/lib/utils";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 interface ShiftHistoryEntry {
   id: string;
@@ -73,7 +73,7 @@ export default function HistoryList({ shifts }: Props) {
             <div className="text-left sm:text-right">
               <p className="text-[10px] text-neutral-400 font-black uppercase tracking-[0.2em]">Montant Total</p>
               <p className="text-2xl font-black text-orange-600">
-                {shift.totalAmountCalculated ? formatFCFA(shift.totalAmountCalculated) : "---"}
+                {shift.totalAmountCalculated ? <CurrencyAmount amount={shift.totalAmountCalculated} /> : "---"}
               </p>
             </div>
           </div>
@@ -127,7 +127,7 @@ export default function HistoryList({ shifts }: Props) {
                           "text-xs font-black",
                           isEssence ? "text-orange-700" : "text-emerald-400"
                         )}>
-                          {reading.amount ? formatFCFA(reading.amount) : "0 F"}
+                          <CurrencyAmount amount={reading.amount || 0} />
                         </p>
                       </div>
                     </div>

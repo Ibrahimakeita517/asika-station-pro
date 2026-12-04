@@ -1,20 +1,16 @@
 import { db } from "@/db";
-import { fuelPrices, users } from "@/db/schema";
-import { eq, desc, and, or } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { fuelPrices } from "@/db/schema";
+import { eq, desc } from "drizzle-orm";
+import { getCurrentUser } from "@/app/actions/auth";
+import { redirect } from "next/navigation";
 import { Droplet, History, Info, Clock, CheckCircle2, AlertCircle } from "lucide-react";
 import PriceRequestForm from "@/components/gerant/PriceRequestForm";
+import { CurrencyAmount, CurrencyCode } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function PricesPage() {
-  const cookieStore = await cookies();
-  const userId = cookieStore.get("user_id")?.value;
-
-  const manager = await db.query.users.findFirst({
-    where: eq(users.id, userId || ""),
-  });
-
-  const stationId = manager?.stationId;
-  if (!stationId) return <div className="p-8">Station non trouvée</div>;
+  const manager = await getCurrentUser();
+  if (!manager || manager.role !== "GERANT" || !manager.companyId || !manager.stationId) redirect("/login");
+  const stationId = manager.stationId;
 
   // Récupérer tout l'historique et les demandes
   const allPrices = await db.query.fuelPrices.findMany({
@@ -63,7 +59,7 @@ export default async function PricesPage() {
                         </div>
                         <div>
                             <p className="text-xs font-black text-slate-900 uppercase">{req.fuelType}</p>
-                            <p className="text-[10px] text-orange-600 font-bold">Nouveau prix proposé : {Number(req.price).toLocaleString()} F</p>
+                            <p className="text-[10px] text-orange-600 font-bold">Nouveau prix proposé : <CurrencyAmount amount={req.price} /></p>
                         </div>
                     </div>
                     <div className="text-right">
@@ -89,7 +85,7 @@ export default async function PricesPage() {
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr className="text-[9px] font-black text-slate-400 uppercase tracking-[0.2em]">
                     <th className="px-6 py-4">Type</th>
-                    <th className="px-6 py-4">Prix (FCFA)</th>
+                    <th className="px-6 py-4">Prix (<CurrencyCode />)</th>
                     <th className="px-6 py-4">Statut</th>
                     <th className="px-6 py-4">Validation</th>
                   </tr>
@@ -98,7 +94,7 @@ export default async function PricesPage() {
                   {allPrices.map((p) => (
                     <tr key={p.id} className="text-sm hover:bg-slate-50/50 transition-colors">
                       <td className="px-6 py-4 font-bold text-slate-700 uppercase">{p.fuelType}</td>
-                      <td className="px-6 py-4 font-black text-slate-900">{Number(p.price).toLocaleString()} F</td>
+                      <td className="px-6 py-4 font-black text-slate-900"><CurrencyAmount amount={p.price} /></td>
                       <td className="px-6 py-4">
                         <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-tighter ${
                           p.status === 'APPROVED' ? 'bg-green-100 text-green-700' :

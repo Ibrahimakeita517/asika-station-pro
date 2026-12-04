@@ -16,6 +16,7 @@ import {
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function DeliveriesAuditPage() {
   const deliveries = await getDeliveryAuditData();
@@ -112,8 +113,8 @@ export default async function DeliveriesAuditPage() {
                         </div>
                       </td>
                       <td className="px-6 py-4 text-right whitespace-nowrap">
-                        <p className="text-sm font-black text-slate-900">{Number(delivery.totalAmount).toLocaleString()} F</p>
-                        <p className="text-[10px] text-slate-400 font-bold">{Number(delivery.unitPrice).toLocaleString()} F/L</p>
+                        <p className="text-sm font-black text-slate-900"><CurrencyAmount amount={delivery.totalAmount} /></p>
+                        <p className="text-[10px] text-slate-400 font-bold"><CurrencyAmount amount={delivery.unitPrice} />/L</p>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className="text-sm font-medium text-slate-600 italic">

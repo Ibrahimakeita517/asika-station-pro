@@ -21,6 +21,7 @@ import { getControllerDashboardStats } from "@/app/actions/audit";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
 import StationFilter from "@/components/controleur/StationFilter";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -51,16 +52,17 @@ export default async function ControllerDashboard({
       bg: "bg-brand-orange/10"
     },
     {
-      label: "Ventes Contrôlées",
-      value: `${data.stats.sales.totalLiters.toLocaleString()} L`,
-      sub: "Aujourd'hui",
+      label: "Chiffre d'affaires",
+      value: <CurrencyAmount amount={data.stats.sales.totalAmount} />,
+      sub: stationId ? "Cumul station" : "Cumul entreprise",
+      detail: `${data.stats.sales.totalLiters.toLocaleString()} L cumulés · ${data.stats.sales.todayLiters.toLocaleString()} L aujourd'hui`,
       icon: ShieldCheck,
       color: "text-brand-orange",
       bg: "bg-brand-orange/10"
     },
     {
       label: "Écarts Financiers",
-      value: `${data.stats.gaps.total.toLocaleString()} F`,
+      value: <CurrencyAmount amount={data.stats.gaps.total} />,
       sub: "Cumul total",
       icon: Banknote,
       color: data.stats.gaps.total < 0 ? "text-rose-600" : "text-emerald-600",
@@ -109,6 +111,9 @@ export default async function ControllerDashboard({
             </div>
             <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">{stat.label}</p>
             <p className="text-3xl font-black text-brand-black mt-1">{stat.value}</p>
+            {"detail" in stat && (
+              <p className="mt-1 text-[10px] font-semibold text-slate-400">{stat.detail}</p>
+            )}
           </div>
         ))}
       </div>

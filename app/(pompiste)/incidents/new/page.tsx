@@ -19,8 +19,9 @@ export default async function NewIncidentPage() {
     );
   }
 
+  const stationId = user.stationId;
   const pumps = await db.query.pumps.findMany({
-    where: (pumps, { eq }) => eq(pumps.stationId, user.stationId),
+    where: (pumps, { eq }) => eq(pumps.stationId, stationId),
     with: {
       nozzles: true,
     },
@@ -40,7 +41,7 @@ export default async function NewIncidentPage() {
       <div className="-mt-12 px-4">
         <IncidentForm
           pompisteId={user.id}
-          stationId={user.stationId}
+          stationId={stationId}
           pumps={pumps}
         />
       </div>

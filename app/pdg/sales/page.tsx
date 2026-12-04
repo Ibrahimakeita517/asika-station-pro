@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { getSalesData, getGlobalTrends } from "@/app/actions/pdg";
 import SalesTrendChart from "@/components/pdg/SalesTrendChart";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +43,7 @@ export default async function PdgSalesPage() {
         <Card className="border-none shadow-2xl shadow-slate-200/50 bg-brand-black text-white rounded-[2rem]">
           <CardContent className="p-8">
             <p className="text-[10px] font-black text-brand-orange uppercase tracking-[0.2em]">CA Consolidé</p>
-            <p className="text-4xl font-black mt-4 tracking-tighter">{global.totalAmount.toLocaleString()} FCFA</p>
+            <p className="text-4xl font-black mt-4 tracking-tighter"><CurrencyAmount amount={global.totalAmount} /></p>
             <div className="flex items-center mt-6 text-brand-orange text-[10px] font-black uppercase tracking-widest">
               <ArrowUpRight className="h-4 w-4 mr-2" />
               Réseau Global ASIKA
@@ -63,7 +64,7 @@ export default async function PdgSalesPage() {
         <Card className="border-none shadow-2xl shadow-slate-200/50 bg-white rounded-[2rem]">
           <CardContent className="p-8">
             <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Marge Brute Estimée</p>
-            <p className="text-4xl font-black mt-4 text-brand-black tracking-tighter">{(global.totalAmount * 0.15).toLocaleString()} FCFA</p>
+            <p className="text-4xl font-black mt-4 text-brand-black tracking-tighter"><CurrencyAmount amount={global.totalAmount * 0.15} /></p>
             <div className="flex items-center mt-6 text-brand-orange text-[10px] font-black uppercase tracking-widest">
               Taux estimé: 15%
             </div>
@@ -116,7 +117,7 @@ export default async function PdgSalesPage() {
                       </div>
                     </td>
                     <td className="px-6 py-4 font-bold text-slate-700">{item.totalVolume.toLocaleString()} L</td>
-                    <td className="px-6 py-4 font-black text-brand-black">{item.totalAmount.toLocaleString()} FCFA</td>
+                    <td className="px-6 py-4 font-black text-brand-black"><CurrencyAmount amount={item.totalAmount} /></td>
                     <td className="px-6 py-4">
                       <div className="flex items-center font-black text-[10px] text-emerald-600 uppercase tracking-widest bg-emerald-50 px-3 py-1 rounded-full w-fit">
                         <TrendingUp className="h-3 w-3 mr-1" />

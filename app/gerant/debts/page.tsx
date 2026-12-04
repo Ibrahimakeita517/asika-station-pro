@@ -1,7 +1,8 @@
 import { db } from "@/db";
-import { pompisteDebts, users, shifts } from "@/db/schema";
-import { eq, desc, and } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { pompisteDebts, users } from "@/db/schema";
+import { desc, and, eq, inArray } from "drizzle-orm";
+import { getCurrentUser } from "@/app/actions/auth";
+import { redirect } from "next/navigation";
 import {
   CreditCard,
   User,
@@ -12,26 +13,30 @@ import {
   ArrowRight,
   TrendingUp
 } from "lucide-react";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function ManagerDebtsPage() {
-  const cookieStore = await cookies();
-  const userId = cookieStore.get("user_id")?.value;
-
-  const manager = await db.query.users.findFirst({
-    where: eq(users.id, userId || ""),
-  });
-
-  const stationId = manager?.stationId;
-  if (!stationId) return <div className="p-8 text-center">Station non trouvée</div>;
+  const manager = await getCurrentUser();
+  if (!manager || manager.role !== "GERANT" || !manager.stationId || !manager.companyId) redirect("/login");
+  const stationId = manager.stationId;
+  const companyId = manager.companyId;
 
   // Récupérer toutes les dettes de la station
-  const allDebts = await db.query.pompisteDebts.findMany({
+  const stationPompistes = await db.select({ id: users.id })
+    .from(users)
+    .where(and(
+      eq(users.companyId, companyId),
+      eq(users.stationId, stationId),
+      eq(users.role, "POMPISTE"),
+    ));
+  const allDebts = stationPompistes.length ? await db.query.pompisteDebts.findMany({
+    where: inArray(pompisteDebts.pompisteId, stationPompistes.map((pompiste) => pompiste.id)),
     orderBy: [desc(pompisteDebts.createdAt)],
     with: {
       pompiste: true,
       shift: true,
     }
-  });
+  }) : [];
 
   const totalUnpaid = allDebts
     .filter(d => d.status === "UNPAID")
@@ -51,7 +56,7 @@ export default async function ManagerDebtsPage() {
             </div>
             <div>
                 <p className="text-[10px] font-black text-brand-orange uppercase tracking-widest">Total Dettes en cours</p>
-                <p className="text-2xl font-black text-brand-black">{totalUnpaid.toLocaleString()} <span className="text-xs">FCFA</span></p>
+                <p className="text-2xl font-black text-brand-black"><CurrencyAmount amount={totalUnpaid} /></p>
             </div>
         </div>
       </div>
@@ -101,7 +106,7 @@ export default async function ManagerDebtsPage() {
                       </div>
                     </td>
                     <td className="px-6 py-5 font-black text-brand-black">
-                      {Number(debt.amount).toLocaleString()} F
+                      <CurrencyAmount amount={debt.amount} />
                     </td>
                     <td className="px-6 py-5">
                       <span className="text-xs text-slate-500 font-medium">{debt.reason}</span>

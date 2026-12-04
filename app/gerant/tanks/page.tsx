@@ -1,22 +1,14 @@
 import { db } from "@/db";
-import { tanks, deliveries, users, suppliers } from "@/db/schema";
+import { tanks, deliveries, suppliers } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { getCurrentUser } from "@/app/actions/auth";
+import { redirect } from "next/navigation";
 import TanksClient from "@/components/gerant/TanksClient";
 
 export default async function TanksManagementPage() {
-  const cookieStore = await cookies();
-  const userId = cookieStore.get("user_id")?.value;
-
-  if (!userId) return null;
-
-  const user = await db.query.users.findFirst({
-    where: (users, { eq }) => eq(users.id, userId),
-  });
-
-  const stationId = user?.stationId;
-
-  if (!stationId) return <div className="p-8 text-slate-500 italic">Station non trouvée.</div>;
+  const user = await getCurrentUser();
+  if (!user || user.role !== "GERANT" || !user.companyId || !user.stationId) redirect("/login");
+  const stationId = user.stationId;
 
   const stationTanks = await db.query.tanks.findMany({
     where: eq(tanks.stationId, stationId),
@@ -42,7 +34,7 @@ export default async function TanksManagementPage() {
       stationTanks={stationTanks}
       recentDeliveries={recentDeliveries}
       stationId={stationId}
-      userId={userId}
+      userId={user.id}
       allSuppliers={allSuppliers}
     />
   );

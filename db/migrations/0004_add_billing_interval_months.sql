@@ -1,0 +1,1 @@
+ALTER TABLE "subscriptions" ADD COLUMN "billing_interval_months" integer DEFAULT 1 NOT NULL;

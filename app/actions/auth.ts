@@ -1,33 +1,69 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { db } from "@/db";
-import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
-
+import { platformSecurityEvents, users } from "@/db/schema";
+import { eq, or, sql } from "drizzle-orm";
+import { hashPassword, isHashedPassword, verifyPassword } from "@/lib/password";
+import { APP_SESSION_COOKIE, createSessionToken } from "@/lib/session";
+import { getSessionUser } from "@/lib/auth";
+import { isCompanyStatusAccessible } from "@/lib/tenant-policy";
 import { redirect } from "next/navigation";
 
 export async function loginAction(prevState: any, formData: FormData) {
-  const email = formData.get("email") as string;
+  const identifier = String(formData.get("email") || "").trim();
+  const password = String(formData.get("password") || "");
+  const normalizedPhone = identifier.replace(/\D/g, "");
 
-  // En phase de développement, on cherche l'utilisateur par son email
   const user = await db.query.users.findFirst({
-    where: eq(users.email, email),
+    where: identifier.includes("@")
+      ? eq(users.email, identifier.toLowerCase())
+      : or(eq(users.phone, normalizedPhone), eq(users.email, identifier)),
+    with: { company: true },
   });
 
-  if (!user) {
-    return { error: "Utilisateur non trouvé. Utilisez vos emails de test (ibrahimakeita24.ml, gerant@station.ml, pompiste@station.ml, etc.)." };
+  const passwordMatches = Boolean(user?.password && password && verifyPassword(password, user.password));
+
+  const isPlatformAdmin = user?.role === "ADMIN" || user?.role === "SUPERADMIN";
+  if (
+    !user ||
+    user.status !== "ACTIVE" ||
+    !passwordMatches ||
+    (!isPlatformAdmin && (!user.companyId || !user.company || !isCompanyStatusAccessible(user.company.status)))
+  ) {
+    const requestHeaders = await headers();
+    const forwardedFor = requestHeaders.get("x-forwarded-for");
+    const ipAddress = forwardedFor?.split(",")[0]?.trim() || requestHeaders.get("x-real-ip");
+
+    await db.insert(platformSecurityEvents).values({
+      eventType: "LOGIN_BLOCKED",
+      identifier: identifier || null,
+      ipAddress,
+      userAgent: requestHeaders.get("user-agent"),
+    });
+    return { error: "Identifiant ou mot de passe incorrect." };
   }
 
-  if (user.status === 'INACTIVE') {
-    return { error: "Ce compte a été désactivé par le gérant. Vous n'avez plus accès à la plateforme." };
+  if (user.password && !isHashedPassword(user.password)) {
+    await db.update(users)
+      .set({ password: hashPassword(password) })
+      .where(eq(users.id, user.id));
   }
 
   const cookieStore = await cookies();
-  cookieStore.set("dev_bypass", "true", { path: "/" });
-  cookieStore.set("user_role", user.role, { path: "/" });
-  cookieStore.set("user_id", user.id, { path: "/" });
-  cookieStore.set("neon_auth_session", `session_${user.role.toLowerCase()}`, { path: "/" });
+  const { token, expiresAt } = createSessionToken(user.id, user.sessionVersion);
+  const cookieOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    path: "/",
+    expires: new Date(expiresAt * 1000),
+  };
+  cookieStore.set(APP_SESSION_COOKIE, token, cookieOptions);
+  cookieStore.delete("dev_bypass");
+  cookieStore.delete("user_role");
+  cookieStore.delete("user_id");
+  cookieStore.delete("neon_auth_session");
 
   let redirect = "/dashboard";
   if (user.role === "GERANT") redirect = "/gerant/dashboard";
@@ -43,7 +79,15 @@ export async function loginAction(prevState: any, formData: FormData) {
 }
 
 export async function logoutAction() {
+  const user = await getSessionUser();
+  if (user) {
+    await db.update(users)
+      .set({ sessionVersion: sql`${users.sessionVersion} + 1` })
+      .where(eq(users.id, user.id));
+  }
+
   const cookieStore = await cookies();
+  cookieStore.delete(APP_SESSION_COOKIE);
   cookieStore.delete("dev_bypass");
   cookieStore.delete("user_role");
   cookieStore.delete("user_id");
@@ -53,15 +97,12 @@ export async function logoutAction() {
 }
 
 export async function getCurrentUser() {
-  const cookieStore = await cookies();
-  const userId = cookieStore.get("user_id")?.value;
-  if (!userId) return null;
+  const sessionUser = await getSessionUser();
+  if (!sessionUser) return null;
 
-  return await db.query.users.findFirst({
-    where: eq(users.id, userId),
-    with: {
-      station: true,
-      company: true,
-    }
+  return db.query.users.findFirst({
+    where: eq(users.id, sessionUser.id),
+    columns: { password: false },
+    with: { company: true, station: true },
   });
 }

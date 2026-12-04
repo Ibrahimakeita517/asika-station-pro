@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Fuel, Droplets, Zap, Play, ChevronLeft, Lock } from "lucide-react";
 import { startShift } from "@/app/actions/shift";
-import { cn, formatFCFA } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 interface Props {
   pumps: any[];
@@ -99,7 +100,7 @@ export default function StartShiftForm({ pumps, pompisteId, stationId, currentPr
                         <span className="font-black text-neutral-900">{nozzle.fuelType}</span>
                       </div>
                       <span className="text-[10px] font-black px-3 py-1.5 bg-white rounded-xl border border-neutral-200 text-neutral-500 shadow-sm">
-                        {formatFCFA(currentPrices[nozzle.fuelType] || 0)}/L
+                        <CurrencyAmount amount={currentPrices[nozzle.fuelType] || 0} />/L
                       </span>
                     </div>
 

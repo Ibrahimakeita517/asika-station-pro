@@ -1,0 +1,1 @@
+ALTER TABLE "company_settings" ADD COLUMN "cash_gap_alert_threshold" numeric(20, 2) DEFAULT '25000' NOT NULL;

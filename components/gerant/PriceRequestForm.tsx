@@ -4,6 +4,7 @@ import { useState } from "react";
 import { requestPriceChange } from "@/app/actions/prices";
 import { Droplet, Send, Loader2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
+import { CurrencyAmount, CurrencyCode } from "@/components/currency/TenantCurrencyProvider";
 
 interface PriceRequestFormProps {
   currentPrices: {
@@ -68,7 +69,7 @@ export default function PriceRequestForm({ currentPrices }: PriceRequestFormProp
                   <span className="text-[10px] font-black text-neutral-400 uppercase tracking-widest">{type}</span>
                 </div>
                 <span className="text-[10px] font-black text-neutral-500 bg-neutral-100 px-2 py-1 rounded-lg">
-                  ACTUEL: {Number(currentPrices[type as keyof typeof currentPrices]?.price || 0).toLocaleString()} F
+                  ACTUEL: <CurrencyAmount amount={Number(currentPrices[type as keyof typeof currentPrices]?.price || 0)} />
                 </span>
               </div>
               <div className="relative">
@@ -79,7 +80,7 @@ export default function PriceRequestForm({ currentPrices }: PriceRequestFormProp
                   placeholder="0.00"
                   className="w-full pl-6 pr-16 py-6 bg-neutral-50 border-2 border-neutral-100 rounded-[2rem] focus:bg-white focus:border-orange-500 transition-all font-black text-3xl text-neutral-900 outline-none shadow-inner"
                 />
-                <span className="absolute right-6 top-1/2 -translate-y-1/2 font-black text-neutral-300 text-sm">FCFA</span>
+                <CurrencyCode className="absolute right-6 top-1/2 -translate-y-1/2 font-black text-neutral-300 text-sm" />
               </div>
             </div>
           ))}

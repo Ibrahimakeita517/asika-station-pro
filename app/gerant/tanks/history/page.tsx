@@ -1,24 +1,17 @@
 import { db } from "@/db";
-import { deliveries, tanks, users, suppliers } from "@/db/schema";
+import { deliveries } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { getCurrentUser } from "@/app/actions/auth";
+import { redirect } from "next/navigation";
 import { Truck, Calendar, Droplets, ArrowLeft, Download, Filter, Search } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function TankHistoryPage() {
-  const cookieStore = await cookies();
-  const userId = cookieStore.get("user_id")?.value;
-
-  if (!userId) return null;
-
-  const user = await db.query.users.findFirst({
-    where: (users, { eq }) => eq(users.id, userId),
-  });
-
-  const stationId = user?.stationId;
-
-  if (!stationId) return <div className="p-8 text-slate-500 italic">Station non trouvée.</div>;
+  const user = await getCurrentUser();
+  if (!user || user.role !== "GERANT" || !user.companyId || !user.stationId) redirect("/login");
+  const stationId = user.stationId;
 
   const allDeliveries = await db.query.deliveries.findMany({
     where: eq(deliveries.stationId, stationId),
@@ -126,11 +119,11 @@ export default async function TankHistoryPage() {
                 <td className="px-6 py-5">
                   <div className="flex flex-col">
                     <span className="font-black text-slate-900 text-sm">{Number(delivery.quantityReceived).toLocaleString()} L</span>
-                    <span className="text-[10px] text-slate-400 font-bold">{delivery.unitPrice} FCFA / L</span>
+                    <span className="text-[10px] text-slate-400 font-bold"><CurrencyAmount amount={delivery.unitPrice} /> / L</span>
                   </div>
                 </td>
                 <td className="px-6 py-5 text-right">
-                   <span className="font-black text-slate-900 text-base">{Number(delivery.totalAmount).toLocaleString()} <span className="text-[10px] text-slate-400 uppercase ml-0.5">FCFA</span></span>
+                   <span className="font-black text-slate-900 text-base"><CurrencyAmount amount={delivery.totalAmount} /></span>
                 </td>
               </tr>
             ))}

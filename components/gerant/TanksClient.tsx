@@ -7,6 +7,7 @@ import AddDeliveryButton from "@/components/gerant/AddDeliveryButton";
 import Link from "next/link";
 import ManualDipModal from "./modals/ManualDipModal";
 import RefuelModal from "./modals/RefuelModal";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 interface TanksClientProps {
   stationTanks: any[];
@@ -180,8 +181,8 @@ export default function TanksClient({ stationTanks, recentDeliveries, stationId,
 
                     <div className="flex items-center justify-between md:text-right gap-6">
                       <div>
-                        <p className="font-black text-slate-900 text-lg">{Number(delivery.totalAmount).toLocaleString()} <span className="text-xs font-bold text-slate-400">FCFA</span></p>
-                        <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">{delivery.unitPrice} FCFA / L</p>
+                        <p className="font-black text-slate-900 text-lg"><CurrencyAmount amount={delivery.totalAmount} /></p>
+                        <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider"><CurrencyAmount amount={delivery.unitPrice} /> / L</p>
                       </div>
                       <div className="h-8 w-8 rounded-full border border-slate-200 flex items-center justify-center group-hover:bg-blue-600 group-hover:border-blue-600 group-hover:text-white transition-all">
                         <ChevronRight className="h-4 w-4" />

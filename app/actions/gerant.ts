@@ -1,39 +1,61 @@
 "use server";
 
 import { db } from "@/db";
-import { shifts, cashReceipts, deliveries, expenses, users, tanks, pumps, fuelPrices, anomalies } from "@/db/schema";
-import { desc, eq, and } from "drizzle-orm";
+import { shifts, cashReceipts, deliveries, expenses, users, tanks, pumps, fuelPrices, anomalies, stations } from "@/db/schema";
+import { desc, eq, and, inArray } from "drizzle-orm";
+import { requireTenantStation, type TenantStationContext } from "@/lib/tenant-security";
+
+type ManagerStationContext = TenantStationContext;
+
+async function requireManagerStation(requestedStationId?: string): Promise<ManagerStationContext> {
+  return requireTenantStation(
+    ["GERANT"],
+    requestedStationId,
+    "Accès réservé au gérant de cette station.",
+  );
+}
+
+async function getManagerShiftIds(stationId: string) {
+  const stationShifts = await db.select({ id: shifts.id })
+    .from(shifts)
+    .where(eq(shifts.stationId, stationId));
+  return stationShifts.map((shift) => shift.id);
+}
 
 export async function getStationLogs(stationId: string) {
+  const { stationId: authorizedStationId } = await requireManagerStation(stationId);
   try {
+    const shiftIds = await getManagerShiftIds(authorizedStationId);
     // On récupère les 15 dernières activités de différents types
     const [shiftLogs, cashLogs, deliveryLogs, expenseLogs] = await Promise.all([
       db.query.shifts.findMany({
-        where: eq(shifts.stationId, stationId),
+        where: eq(shifts.stationId, authorizedStationId),
         with: { pompiste: true },
         orderBy: [desc(shifts.startTime)],
         limit: 10
       }),
-      db.query.cashReceipts.findMany({
-        where: and(
-          eq(cashReceipts.status, "COMPLETED"),
-          // On joint via le shift pour filtrer par station
-        ),
-        with: {
-          shift: { with: { pompiste: true } },
-          manager: true
-        },
-        orderBy: [desc(cashReceipts.receivedAt)],
-        limit: 10
-      }),
+      shiftIds.length
+        ? db.query.cashReceipts.findMany({
+            where: and(
+              eq(cashReceipts.status, "COMPLETED"),
+              inArray(cashReceipts.shiftId, shiftIds),
+            ),
+            with: {
+              shift: { with: { pompiste: true } },
+              manager: true
+            },
+            orderBy: [desc(cashReceipts.receivedAt)],
+            limit: 10
+          })
+        : Promise.resolve([]),
       db.query.deliveries.findMany({
-        where: eq(deliveries.stationId, stationId),
+        where: eq(deliveries.stationId, authorizedStationId),
         with: { receivedBy: true },
         orderBy: [desc(deliveries.receivedAt)],
         limit: 10
       }),
       db.query.expenses.findMany({
-        where: eq(expenses.stationId, stationId),
+        where: eq(expenses.stationId, authorizedStationId),
         with: { recordedBy: true },
         orderBy: [desc(expenses.date)],
         limit: 10
@@ -50,7 +72,7 @@ export async function getStationLogs(stationId: string) {
         date: s.startTime,
         user: s.pompiste.name
       })),
-      ...cashLogs.filter(c => c.shift.stationId === stationId).map(c => ({
+      ...cashLogs.map(c => ({
         id: c.id,
         type: "CASH",
         title: "Recette Reçue",
@@ -84,6 +106,7 @@ export async function getStationLogs(stationId: string) {
 }
 
 export async function getManagerDashboardStats(stationId: string, period: 'today' | 'week' | 'month' = 'today') {
+  const { stationId: authorizedStationId } = await requireManagerStation(stationId);
   try {
     const now = new Date();
     let startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -97,7 +120,7 @@ export async function getManagerDashboardStats(stationId: string, period: 'today
     // 1. Chiffre d'Affaires Théorique (Somme des shifts sur la période)
     const periodShifts = await db.query.shifts.findMany({
       where: and(
-        eq(shifts.stationId, stationId),
+        eq(shifts.stationId, authorizedStationId),
         // gte(shifts.startTime, startDate) // Drizzle query helper might need sql or gte
       )
     });
@@ -108,23 +131,27 @@ export async function getManagerDashboardStats(stationId: string, period: 'today
     const totalTheoretical = filteredShifts.reduce((acc, s) => acc + Number(s.totalAmountCalculated || 0), 0);
 
     // 2. Recettes Confirmées
-    const receipts = await db.query.cashReceipts.findMany({
-      where: eq(cashReceipts.status, "COMPLETED"),
-      with: { shift: true }
-    });
-
-    const filteredReceipts = receipts.filter(r => r.shift.stationId === stationId && r.receivedAt >= startDate);
+    const shiftIds = await getManagerShiftIds(authorizedStationId);
+    const receipts = shiftIds.length
+      ? await db.query.cashReceipts.findMany({
+          where: and(
+            eq(cashReceipts.status, "COMPLETED"),
+            inArray(cashReceipts.shiftId, shiftIds),
+          ),
+        })
+      : [];
+    const filteredReceipts = receipts.filter(r => r.receivedAt >= startDate);
     const totalReceived = filteredReceipts.reduce((acc, r) => acc + Number(r.amountReceived || 0), 0);
 
     // 3. Stocks Cuves
     const stationTanks = await db.query.tanks.findMany({
-      where: eq(tanks.stationId, stationId)
+      where: eq(tanks.stationId, authorizedStationId)
     });
 
     // 4. Supervision Live
     const activeShifts = await db.query.shifts.findMany({
       where: and(
-        eq(shifts.stationId, stationId),
+        eq(shifts.stationId, authorizedStationId),
         eq(shifts.status, "OPEN")
       ),
       with: { pompiste: true }
@@ -156,6 +183,7 @@ export async function getManagerDashboardStats(stationId: string, period: 'today
 }
 
 export async function getPompistesWithPumps(stationId: string) {
+  const { stationId: authorizedStationId } = await requireManagerStation(stationId);
   try {
     return await db.select({
       id: users.id,
@@ -164,7 +192,7 @@ export async function getPompistesWithPumps(stationId: string) {
       assignedPumpId: users.assignedPumpId,
     })
     .from(users)
-    .where(and(eq(users.stationId, stationId), eq(users.role, 'POMPISTE')));
+    .where(and(eq(users.stationId, authorizedStationId), eq(users.role, 'POMPISTE')));
   } catch (error) {
     console.error("Error fetching pompistes:", error);
     return [];
@@ -172,8 +200,9 @@ export async function getPompistesWithPumps(stationId: string) {
 }
 
 export async function getStationPumps(stationId: string) {
+  const { stationId: authorizedStationId } = await requireManagerStation(stationId);
   try {
-    return await db.select().from(pumps).where(eq(pumps.stationId, stationId));
+    return await db.select().from(pumps).where(eq(pumps.stationId, authorizedStationId));
   } catch (error) {
     console.error("Error fetching pumps:", error);
     return [];
@@ -184,13 +213,18 @@ import { revalidatePath } from "next/cache";
 
 export async function resolveAnomaly(anomalyId: string, resolutionNote: string, status: "RESOLVED" | "DISMISSED" = "RESOLVED") {
   try {
+    const { user, stationId } = await requireManagerStation();
     await db.update(anomalies)
       .set({
         status: status,
         resolutionNote: resolutionNote,
         resolvedAt: new Date()
       })
-      .where(eq(anomalies.id, anomalyId));
+      .where(and(
+        eq(anomalies.id, anomalyId),
+        eq(anomalies.companyId, user.companyId),
+        eq(anomalies.stationId, stationId),
+      ));
 
     revalidatePath('/gerant/anomalies');
     revalidatePath('/gerant/dashboard');
@@ -205,9 +239,35 @@ import { sendPushNotification } from "@/lib/push/notifications";
 
 export async function updatePompisteAssignment(pompisteId: string, pumpId: string | null) {
   try {
+    const { user, stationId } = await requireManagerStation();
+    const [pompiste] = await db.select({ id: users.id })
+      .from(users)
+      .where(and(
+        eq(users.id, pompisteId),
+        eq(users.companyId, user.companyId),
+        eq(users.stationId, stationId),
+        eq(users.role, "POMPISTE"),
+      ))
+      .limit(1);
+    if (!pompiste) {
+      return { success: false, error: "Pompiste introuvable dans votre station." };
+    }
+
+    if (pumpId) {
+      const [pump] = await db.select({ id: pumps.id })
+        .from(pumps)
+        .where(and(eq(pumps.id, pumpId), eq(pumps.stationId, stationId)))
+        .limit(1);
+      if (!pump) return { success: false, error: "La pompe sélectionnée ne dépend pas de votre station." };
+    }
+
     await db.update(users)
       .set({ assignedPumpId: pumpId })
-      .where(eq(users.id, pompisteId));
+      .where(and(
+        eq(users.id, pompisteId),
+        eq(users.companyId, user.companyId),
+        eq(users.stationId, stationId),
+      ));
 
     if (pumpId) {
       // Notifier le pompiste

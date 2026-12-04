@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import SalesTrendChart from "@/components/pdg/SalesTrendChart";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,7 @@ export default async function PdgDashboard() {
   const stats = [
     {
       title: "Chiffre d'Affaires Global",
-      value: `${dbStats.totalCA.toLocaleString()} FCFA`,
+      value: <CurrencyAmount amount={dbStats.totalCA} />,
       change: "+12.5%", // À calculer dynamiquement plus tard
       trend: "up",
       icon: Banknote,
@@ -52,7 +53,7 @@ export default async function PdgDashboard() {
     },
     {
       title: "Écart Global (Cash)",
-      value: `${dbStats.totalGap.toLocaleString()} FCFA`,
+      value: <CurrencyAmount amount={dbStats.totalGap} />,
       change: dbStats.totalGap === 0 ? "0%" : dbStats.totalGap > 0 ? "Surplus" : "Déficit",
       trend: dbStats.totalGap >= 0 ? "up" : "down",
       icon: AlertTriangle,
@@ -179,7 +180,7 @@ export default async function PdgDashboard() {
                   </div>
                   <div className="text-right">
                     <p className="text-2xl font-black text-brand-black">
-                      {req.amount ? `${parseFloat(req.amount).toLocaleString()} FCFA` : "---"}
+                      {req.amount ? <CurrencyAmount amount={req.amount} /> : "---"}
                     </p>
                     <div className="flex items-center justify-end gap-1 text-[10px] text-slate-400 font-bold uppercase mt-1">
                       <Clock className="h-3 w-3" />

@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { getFinancesData } from "@/app/actions/pdg";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +49,7 @@ export default async function PdgExpensesPage() {
         <Card className="border-none shadow-sm">
           <CardContent className="p-6">
             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Dépenses Totales</p>
-            <p className="text-2xl font-black text-slate-900 mt-1">{stats.totalExpenses.toLocaleString()} FCFA</p>
+            <p className="text-2xl font-black text-slate-900 mt-1"><CurrencyAmount amount={stats.totalExpenses} /></p>
             <div className="flex items-center mt-2 text-rose-600 text-xs font-bold">
                <ArrowUpRight className="h-3 w-3 mr-1" />
                Réseau Global
@@ -60,7 +61,7 @@ export default async function PdgExpensesPage() {
           <CardContent className="p-6">
             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Budget Restant</p>
             <p className={`text-2xl font-black mt-1 ${stats.remainingBudget < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-              {stats.remainingBudget.toLocaleString()} FCFA
+              <CurrencyAmount amount={stats.remainingBudget} />
             </p>
             <div className="h-1.5 w-full bg-slate-100 rounded-full mt-4 overflow-hidden">
                <div className={`h-full ${stats.remainingBudget < 0 ? 'bg-rose-500' : 'bg-emerald-500'} rounded-full`}
@@ -72,7 +73,7 @@ export default async function PdgExpensesPage() {
         <Card className="border-none shadow-sm">
           <CardContent className="p-6">
             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Budget Prévu Total</p>
-            <p className="text-2xl font-black text-blue-600 mt-1">{stats.totalPlanned.toLocaleString()} FCFA</p>
+            <p className="text-2xl font-black text-blue-600 mt-1"><CurrencyAmount amount={stats.totalPlanned} /></p>
             <div className="flex items-center mt-2 text-slate-400 text-xs font-bold font-mono">
                Cumul stations
             </div>
@@ -140,7 +141,7 @@ export default async function PdgExpensesPage() {
                     <td className="px-6 py-4 text-xs font-bold text-slate-400">
                       {format(new Date(exp.date), 'dd/MM/yyyy')}
                     </td>
-                    <td className="px-6 py-4 font-black text-slate-900">{parseFloat(exp.amount).toLocaleString()} FCFA</td>
+                    <td className="px-6 py-4 font-black text-slate-900"><CurrencyAmount amount={exp.amount} /></td>
                     <td className="px-6 py-4">
                        <div className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-tighter bg-emerald-50 text-emerald-600">
                          Enregistré

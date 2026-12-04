@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { getStationsPerformance } from "@/app/actions/pdg";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -26,11 +27,6 @@ export default async function PdgStationsPage() {
         <div>
           <h1 className="text-3xl font-bold text-brand-black tracking-tight">Mes Stations</h1>
           <p className="text-slate-500 mt-2 font-medium">Gérez et surveillez la performance de votre réseau.</p>
-        </div>
-        <div className="flex gap-2">
-           <Button className="bg-brand-orange hover:bg-orange-600 text-white font-bold rounded-xl shadow-lg shadow-orange-900/20">
-             + Ajouter une Station
-           </Button>
         </div>
       </div>
 
@@ -86,7 +82,7 @@ export default async function PdgStationsPage() {
                 <div className="grid grid-cols-3 gap-4 py-4 border-y border-slate-50">
                   <div>
                     <p className="text-[10px] font-bold text-slate-400 uppercase">Ventes Totales</p>
-                    <p className="text-sm font-black text-brand-black mt-1">{parseFloat(station.salesToday).toLocaleString()} F</p>
+                    <p className="text-sm font-black text-brand-black mt-1"><CurrencyAmount amount={station.salesToday} /></p>
                   </div>
                   <div>
                     <p className="text-[10px] font-bold text-slate-400 uppercase">Gérant</p>

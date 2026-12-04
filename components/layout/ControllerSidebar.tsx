@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Hash,
   Users,
+  Building2,
   Banknote,
   Package,
   Truck,
@@ -29,6 +30,8 @@ import { logoutAction } from "@/app/actions/auth";
 
 const navigation = [
   { name: "Tableau de bord", href: "/controleur/dashboard", icon: LayoutDashboard },
+  { name: "Stations", href: "/controleur/stations", icon: Building2 },
+  { name: "Gestion des comptes", href: "/controleur/users", icon: Users },
   { name: "Validation Tarifs", href: "/controleur/approvals", icon: ShieldCheck },
   { name: "Supervision Services", href: "/controleur/services", icon: Fuel },
   { name: "Contrôle des Ventes", href: "/controleur/sales", icon: ClipboardList },

@@ -1,6 +1,7 @@
 "use client";
 
 import { TrendingUp, TrendingDown, Minus } from "lucide-react";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 interface TrendData {
   date: string;
@@ -37,7 +38,7 @@ export default function SalesTrendChart({ data }: { data: TrendData[] }) {
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <p className="text-2xl font-black text-brand-black">{last.toLocaleString()} FCFA</p>
+          <p className="text-2xl font-black text-brand-black"><CurrencyAmount amount={last} /></p>
           <div className="flex items-center gap-1 mt-1">
             {change > 0 ? (
               <span className="flex items-center text-emerald-600 text-xs font-bold">

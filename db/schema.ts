@@ -47,6 +47,7 @@ export const users = pgTable("users", {
   photoUrl: text("photo_url"),
   role: text("role").default("POMPISTE").notNull(),
   status: statusEnum("status").default("ACTIVE").notNull(),
+  sessionVersion: integer("session_version").default(0).notNull(),
   assignedPumpId: uuid("assigned_pump_id").references(() => pumps.id), // La pompe affectée par le gérant
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -255,6 +256,7 @@ export const companySettings = pgTable("company_settings", {
   id: uuid("id").defaultRandom().primaryKey(),
   companyId: uuid("company_id").notNull().references(() => companies.id).unique(),
   expenseApprovalThreshold: numeric("expense_approval_threshold", { precision: 20, scale: 2 }).default("500000"),
+  cashGapAlertThreshold: numeric("cash_gap_alert_threshold", { precision: 20, scale: 2 }).default("25000").notNull(),
   currency: text("currency").default("FCFA"),
   logoUrl: text("logo_url"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -306,6 +308,7 @@ export const subscriptions = pgTable("subscriptions", {
   planId: uuid("plan_id").notNull().references(() => subscriptionPlans.id),
   startDate: timestamp("start_date").defaultNow().notNull(),
   endDate: timestamp("end_date").notNull(),
+  billingIntervalMonths: integer("billing_interval_months").default(1).notNull(),
   status: text("status").default("ACTIVE").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -371,6 +374,15 @@ export const platformAuditLogs = pgTable("platform_audit_logs", {
   entityId: text("entity_id"),
   oldValue: text("old_value"),
   newValue: text("new_value"),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const platformSecurityEvents = pgTable("platform_security_events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  eventType: text("event_type").notNull(),
+  identifier: text("identifier"),
   ipAddress: text("ip_address"),
   userAgent: text("user_agent"),
   createdAt: timestamp("created_at").defaultNow().notNull(),

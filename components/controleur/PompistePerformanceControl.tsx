@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 interface Pompiste {
   id: string;
@@ -106,7 +107,7 @@ export default function PompistePerformanceControl({ pompistes }: Props) {
             <div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Écart Cumulé Réseau</p>
               <p className={cn("text-xl font-black", globalStats.totalGap < 0 ? "text-rose-600" : "text-emerald-600")}>
-                {globalStats.totalGap.toLocaleString()} <span className="text-xs opacity-60">F</span>
+                <CurrencyAmount amount={globalStats.totalGap} />
               </p>
             </div>
           </div>
@@ -193,7 +194,7 @@ export default function PompistePerformanceControl({ pompistes }: Props) {
                       "text-xs font-black",
                       p.avgGap < 0 ? "text-rose-600" : (p.avgGap > 0 ? "text-emerald-600" : "text-slate-400")
                     )}>
-                      {p.avgGap.toLocaleString()} F
+                      <CurrencyAmount amount={p.avgGap} />
                     </div>
                   </td>
                   <td className="px-6 py-5 text-center">

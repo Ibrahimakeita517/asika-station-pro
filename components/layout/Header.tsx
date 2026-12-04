@@ -51,8 +51,9 @@ export default function Header({ user, onMenuClick }: HeaderProps) {
         )}
 
         <div className="hidden md:block">
-          <p className="text-[10px] text-brand-orange font-black uppercase tracking-[0.2em] mb-0.5">
-            {user?.station?.name || "Station Asika"}
+          <p className="max-w-[50vw] truncate text-[10px] text-brand-orange font-black uppercase tracking-[0.2em] mb-0.5">
+            {user?.station?.name || "Toutes les stations"}
+            {user?.company?.name ? ` · ${user.company.name}` : ""}
           </p>
           <h1 className="text-sm font-black text-brand-black capitalize">
             {dateString}

@@ -11,7 +11,7 @@ import AnomalyResolutionCell from "@/components/gerant/AnomalyResolutionCell";
 export default async function GerantAnomaliesPage() {
   const user = await getSessionUser();
 
-  if (!user || user.role !== 'GERANT') {
+  if (!user || user.role !== 'GERANT' || !user.companyId) {
     redirect('/login');
   }
 
@@ -20,7 +20,10 @@ export default async function GerantAnomaliesPage() {
 
   // Récupération des anomalies de la station
   const stationAnomalies = await db.query.anomalies.findMany({
-    where: eq(anomalies.stationId, stationId),
+    where: and(
+      eq(anomalies.companyId, user.companyId),
+      eq(anomalies.stationId, stationId),
+    ),
     with: {
       detectedBy: true,
       relatedUser: true,

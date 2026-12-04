@@ -1,8 +1,10 @@
 "use server";
 
 import { db } from "@/db";
-import { incidents } from "@/db/schema";
+import { incidents, pumps, nozzles } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { requireTenantStation } from "@/lib/tenant-security";
 
 export async function reportIncident(data: {
   reporterId: string;
@@ -13,9 +15,33 @@ export async function reportIncident(data: {
   description: string;
 }) {
   try {
+    const { user, stationId } = await requireTenantStation(
+      ["PDG", "CONTROLEUR", "GERANT", "POMPISTE"],
+      data.stationId,
+      "Vous n'êtes pas autorisé à signaler cet incident.",
+    );
+    if (data.reporterId !== user.id) {
+      return { success: false, error: "Vous n'êtes pas autorisé à signaler cet incident." };
+    }
+    if (data.pumpId) {
+      const [pump] = await db.select({ id: pumps.id })
+        .from(pumps)
+        .where(and(eq(pumps.id, data.pumpId), eq(pumps.stationId, stationId)))
+        .limit(1);
+      if (!pump) return { success: false, error: "La pompe n'appartient pas à cette station." };
+    }
+    if (data.nozzleId) {
+      const [nozzle] = await db.select({ id: nozzles.id })
+        .from(nozzles)
+        .innerJoin(pumps, eq(nozzles.pumpId, pumps.id))
+        .where(and(eq(nozzles.id, data.nozzleId), eq(pumps.stationId, stationId)))
+        .limit(1);
+      if (!nozzle) return { success: false, error: "Le pistolet n'appartient pas à cette station." };
+    }
+
     await db.insert(incidents).values({
-      reporterId: data.reporterId,
-      stationId: data.stationId,
+      reporterId: user.id,
+      stationId,
       pumpId: data.pumpId || null,
       nozzleId: data.nozzleId || null,
       type: data.type,
@@ -32,6 +58,12 @@ export async function reportIncident(data: {
 }
 
 export async function getStationIncidents(stationId: string) {
+  await requireTenantStation(
+    ["PDG", "CONTROLEUR", "GERANT", "POMPISTE"],
+    stationId,
+    "Vous n'êtes pas autorisé à consulter les incidents de cette station.",
+  );
+
   return await db.query.incidents.findMany({
     where: (incidents, { eq }) => eq(incidents.stationId, stationId),
     with: {

@@ -1,6 +1,6 @@
 import { db } from "@/db";
-import { fuelPrices, users } from "@/db/schema";
-import { eq, and, desc } from "drizzle-orm";
+import { fuelPrices, users, stations } from "@/db/schema";
+import { eq, and, desc, inArray } from "drizzle-orm";
 import {
   CheckCircle2,
   XCircle,
@@ -17,30 +17,34 @@ import { redirect } from "next/navigation";
 
 export default async function ControleurApprovalsPage() {
   const user = await getCurrentUser();
-  if (!user || (user.role !== "CONTROLEUR" && user.role !== "PDG")) {
+  if (!user || !user.companyId || (user.role !== "CONTROLEUR" && user.role !== "PDG")) {
     redirect("/login");
   }
 
-  // On récupère les demandes de prix en attente pour toute la station
-  const pendingRequests = await db.query.fuelPrices.findMany({
+  const companyStations = await db.select({ id: stations.id })
+    .from(stations)
+    .where(eq(stations.companyId, user.companyId));
+  const stationIds = companyStations.map((station) => station.id);
+
+  const pendingRequests = stationIds.length ? await db.query.fuelPrices.findMany({
     where: and(
-      eq(fuelPrices.stationId, user.stationId || ""),
+      inArray(fuelPrices.stationId, stationIds),
       eq(fuelPrices.status, "PENDING")
     ),
     with: {
       requestedBy: true,
     },
     orderBy: [desc(fuelPrices.activeFrom)]
-  });
+  }) : [];
 
   // On récupère aussi le prix actuel pour comparer
-  const currentPrices = await db.query.fuelPrices.findMany({
+  const currentPrices = stationIds.length ? await db.query.fuelPrices.findMany({
     where: and(
-      eq(fuelPrices.stationId, user.stationId || ""),
+      inArray(fuelPrices.stationId, stationIds),
       eq(fuelPrices.status, "APPROVED")
     ),
     orderBy: [desc(fuelPrices.activeFrom)]
-  });
+  }) : [];
 
   return (
     <div className="p-6 space-y-8 max-w-4xl mx-auto">

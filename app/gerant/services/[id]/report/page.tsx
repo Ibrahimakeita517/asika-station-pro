@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { shifts, users, meterReadings, nozzles, cashReceipts, pompisteDebts } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import {
   FileText,
   Printer,
@@ -15,13 +15,23 @@ import {
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { getSessionUser } from "@/lib/auth";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function ServiceReportPage(props: { params: Promise<{ id: string }> }) {
+  const user = await getSessionUser();
+  if (!user || user.role !== "GERANT" || !user.companyId || !user.stationId) {
+    return notFound();
+  }
+
   const params = await props.params;
   const shiftId = params.id;
 
   const shift = await db.query.shifts.findFirst({
-    where: eq(shifts.id, shiftId),
+    where: and(
+      eq(shifts.id, shiftId),
+      eq(shifts.stationId, user.stationId),
+    ),
     with: {
       pompiste: true,
       station: true,
@@ -158,7 +168,7 @@ export default async function ServiceReportPage(props: { params: Promise<{ id: s
                        <td className="px-6 py-4 text-right font-mono text-gray-400">{reading.endIndex ? Number(reading.endIndex).toLocaleString() : '---'}</td>
                        <td className="px-6 py-4 text-right text-brand-orange font-black">{Number(reading.litersSold).toLocaleString()} L</td>
                        <td className="px-6 py-4 text-right text-gray-400 font-mono text-xs">{reading.fuelPrice}</td>
-                       <td className="px-6 py-4 text-right font-black text-brand-black">{Number(reading.amount).toLocaleString()}</td>
+                       <td className="px-6 py-4 text-right font-black text-brand-black"><CurrencyAmount amount={reading.amount || 0} /></td>
                      </tr>
                    ))}
                  </tbody>
@@ -167,7 +177,7 @@ export default async function ServiceReportPage(props: { params: Promise<{ id: s
                      <td colSpan={3} className="px-6 py-5 text-[10px] uppercase tracking-[0.2em]">Total Général</td>
                      <td className="px-6 py-5 text-right text-brand-orange font-black text-base">{totalLiters.toLocaleString()} L</td>
                      <td></td>
-                     <td className="px-6 py-5 text-right text-xl text-white font-black">{totalSold.toLocaleString()} <span className="text-[10px] text-gray-400">FCFA</span></td>
+                     <td className="px-6 py-5 text-right text-xl text-white font-black"><CurrencyAmount amount={totalSold} /></td>
                    </tr>
                  </tfoot>
                </table>
@@ -185,11 +195,11 @@ export default async function ServiceReportPage(props: { params: Promise<{ id: s
                <div className="bg-gray-50 p-8 rounded-[2rem] border border-gray-100 space-y-6 shadow-sm">
                  <div className="flex justify-between items-center">
                    <p className="text-xs font-black text-gray-400 uppercase tracking-widest">Montant attendu</p>
-                   <p className="font-black text-brand-black">{totalSold.toLocaleString()} FCFA</p>
+                   <p className="font-black text-brand-black"><CurrencyAmount amount={totalSold} /></p>
                  </div>
                  <div className="flex justify-between items-center p-4 bg-white rounded-2xl border border-gray-100">
                    <p className="text-xs font-black text-brand-orange uppercase tracking-widest">Reçu en caisse</p>
-                   <p className="text-2xl font-black text-brand-black">{receipt ? Number(receipt.amountReceived).toLocaleString() : '---'} <span className="text-xs">FCFA</span></p>
+                   <p className="text-2xl font-black text-brand-black">{receipt ? <CurrencyAmount amount={receipt.amountReceived} /> : '---'}</p>
                  </div>
                  <div className="pt-4 border-t border-gray-200 flex justify-between items-center">
                    <p className="text-xs font-black text-gray-400 uppercase tracking-widest">Écart constaté</p>
@@ -197,7 +207,7 @@ export default async function ServiceReportPage(props: { params: Promise<{ id: s
                      "text-lg font-black",
                      receipt && Number(receipt.gap) < 0 ? "text-red-600" : "text-green-600"
                    )}>
-                     {receipt ? Number(receipt.gap).toLocaleString() : '---'} FCFA
+                     {receipt ? <CurrencyAmount amount={receipt.gap} /> : '---'}
                    </p>
                  </div>
                </div>
@@ -216,7 +226,7 @@ export default async function ServiceReportPage(props: { params: Promise<{ id: s
                        <p className="text-[10px] font-black text-red-600 uppercase tracking-widest">Manquant de Caisse</p>
                        <p className="text-[9px] text-red-400 font-black mt-1 uppercase tracking-tight">Statut: {debt.status}</p>
                      </div>
-                     <p className="text-xl font-black text-red-700">{Number(debt.amount).toLocaleString()} <span className="text-xs">FCFA</span></p>
+                     <p className="text-xl font-black text-red-700"><CurrencyAmount amount={debt.amount} /></p>
                    </div>
                  ))}
                  {shift.debts.length === 0 && (

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { revalidatePath } from "next/cache";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function ControllerApprovalsPage({
   searchParams,
@@ -116,10 +117,9 @@ export default async function ControllerApprovalsPage({
                          {req.type === 'TANK_DIP' ? 'Volume Proposé' : 'Nouveau Tarif'}
                        </p>
                        <p className="text-4xl font-black text-slate-900 tracking-tighter">
-                         {Number(req.amount).toLocaleString()}
-                         <span className="text-sm font-bold text-slate-400 ml-1 uppercase">
-                           {req.type === 'TANK_DIP' ? 'L' : 'F'}
-                         </span>
+                         {req.type === 'TANK_DIP' ? (
+                           <>{Number(req.amount).toLocaleString()} <span className="text-sm font-bold text-slate-400 ml-1 uppercase">L</span></>
+                         ) : <CurrencyAmount amount={req.amount} />}
                        </p>
                     </div>
 

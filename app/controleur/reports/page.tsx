@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { auditReports, stations } from "@/db/schema";
+import { auditReports } from "@/db/schema";
 import { desc } from "drizzle-orm";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -8,9 +8,17 @@ import { FileText, Download, Eye, Plus, Calendar, MapPin, Search } from "lucide-
 import { Input } from "@/components/ui/input";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
+import { getSessionUser } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import Link from "next/link";
 
 export default async function ReportsPage() {
+  const user = await getSessionUser();
+  if (!user || !user.companyId || !["CONTROLEUR", "ADMIN", "PDG"].includes(user.role)) redirect("/login");
+  const companyId = user.companyId;
+
   const reports = await db.query.auditReports.findMany({
+    where: (auditReports, { eq }) => eq(auditReports.companyId, companyId),
     with: {
         station: true
     },
@@ -24,8 +32,10 @@ export default async function ReportsPage() {
           <h1 className="text-2xl font-bold">Rapports d'Audit</h1>
           <p className="text-muted-foreground">Historique des synthèses et conclusions d'audit</p>
         </div>
-        <Button className="bg-amber-600 hover:bg-amber-700 text-white">
-          <Plus className="mr-2 h-4 w-4" /> Générer un Rapport
+        <Button asChild className="bg-amber-600 hover:bg-amber-700 text-white">
+          <Link href="/controleur/reports/new">
+            <Plus className="mr-2 h-4 w-4" /> Générer un Rapport
+          </Link>
         </Button>
       </div>
 
@@ -80,11 +90,13 @@ export default async function ReportsPage() {
                             </div>
                         </div>
                         <div className="flex gap-2">
-                            <Button variant="ghost" size="sm">
-                                <Eye className="h-4 w-4 mr-2" /> Ouvrir
+                            <Button asChild variant="ghost" size="sm">
+                                <Link href={`/controleur/reports/${report.id}`}>
+                                  <Eye className="h-4 w-4 mr-2" /> Ouvrir
+                                </Link>
                             </Button>
-                            <Button variant="outline" size="sm" className="text-amber-600 border-amber-200">
-                                <Download className="h-4 w-4 mr-2" /> PDF
+                            <Button variant="outline" size="sm" disabled title="La génération PDF n’est pas encore disponible" className="text-amber-600 border-amber-200">
+                                <Download className="h-4 w-4 mr-2" /> PDF indisponible
                             </Button>
                         </div>
                     </div>

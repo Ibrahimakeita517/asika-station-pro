@@ -1,4 +1,7 @@
-import { db } from "./index";
+import * as dotenv from "dotenv";
+import { Pool } from "@neondatabase/serverless";
+import { drizzle } from "drizzle-orm/neon-serverless";
+import * as schema from "./schema";
 import {
   companies,
   stations,
@@ -21,7 +24,35 @@ import {
   explanationResponses
 } from "./schema";
 
+dotenv.config({ path: ".env.local" });
+
+const seedDatabaseUrl = process.env.SEED_DATABASE_URL;
+const seedUrl = seedDatabaseUrl ? new URL(seedDatabaseUrl) : null;
+const standardUrl = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : null;
+if (
+  process.env.NODE_ENV === "production" ||
+  process.env.ALLOW_DEMO_SEED !== "true" ||
+  !seedDatabaseUrl ||
+  !seedUrl ||
+  !process.env.DEMO_SEED_CONFIRM_HOST ||
+  seedUrl.host !== process.env.DEMO_SEED_CONFIRM_HOST ||
+  seedDatabaseUrl === process.env.DATABASE_URL ||
+  (seedUrl &&
+    standardUrl &&
+    seedUrl.hostname.replace("-pooler", "") === standardUrl.hostname.replace("-pooler", "") &&
+    seedUrl.pathname === standardUrl.pathname)
+) {
+  throw new Error(
+    "Seed refusé: configurez une base de test dédiée dans SEED_DATABASE_URL, confirmez son hôte et définissez ALLOW_DEMO_SEED=true hors production.",
+  );
+}
+
+const pool = new Pool({ connectionString: seedDatabaseUrl });
+const seedDb = drizzle(pool, { schema });
+
 async function seed() {
+  await seedDb.transaction(async (tx) => {
+  const db = tx;
   console.log("🌱 Nettoyage de la base de données (Ordre respecté)...");
 
   // L'ordre est crucial pour éviter les erreurs de clés étrangères (FK)
@@ -48,12 +79,8 @@ async function seed() {
   ];
 
   for (const { name, table } of tables) {
-    try {
-      await db.delete(table);
-      console.log(`✅ Table ${name} nettoyée.`);
-    } catch (e) {
-      console.log(`⚠️ Erreur sur ${name} : ${e instanceof Error ? e.message : 'FK Violation'}`);
-    }
+    await db.delete(table);
+    console.log(`✅ Table ${name} nettoyée.`);
   }
 
   console.log("🌱 Insertion des données de test...");
@@ -156,9 +183,11 @@ async function seed() {
   ]);
 
   console.log("🚀 Base de données prête avec Pompes et Pistolets !");
+  });
 }
 
-seed().catch((err) => {
+seed().then(() => pool.end()).catch(async (err) => {
   console.error("❌ Échec critique du seed :", err);
-  process.exit(1);
+  await pool.end();
+  process.exitCode = 1;
 });

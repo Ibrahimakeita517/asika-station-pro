@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRightLeft, User, Clock, CheckCircle, Fuel, Droplets, Loader2, AlertCircle } from "lucide-react";
 import { acceptHandover } from "@/app/actions/shift";
-import { formatFCFA, formatDate, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 interface PendingHandover {
   id: string;

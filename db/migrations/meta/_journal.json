@@ -22,6 +22,41 @@
       "when": 1795400662708,
       "tag": "0002_messy_smiling_tiger",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796213578215,
+      "tag": "0003_add_platform_security_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796215461901,
+      "tag": "0004_add_billing_interval_months",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796223786519,
+      "tag": "0005_update_plan_user_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796302687593,
+      "tag": "0006_add_user_session_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796387851104,
+      "tag": "0007_add_cash_gap_alert_threshold",
+      "breakpoints": true
     }
   ]
 }

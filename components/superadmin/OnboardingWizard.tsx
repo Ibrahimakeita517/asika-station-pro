@@ -1,212 +1,423 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
+  ArrowLeft,
   Building2,
-  MapPin,
-  User,
-  Mail,
-  Phone,
-  ChevronRight,
-  ChevronLeft,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
   Loader2,
-  X,
-  Plus
+  MapPin,
+  Phone,
+  ShieldCheck,
+  UserRound,
 } from "lucide-react";
-import { onboardCompany } from "@/app/actions/superadmin";
-import { Button } from "@/components/ui/button";
+import { getActiveSubscriptionPlans, onboardCompany } from "@/app/actions/superadmin";
 
-interface OnboardingWizardProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onSuccess: () => void;
-}
+type SubscriptionPlan = {
+  id: string;
+  name: string;
+  description: string | null;
+  price: string;
+  durationDays: number;
+  maxStations: number;
+  maxUsers: number;
+  features: string | null;
+};
 
-export function OnboardingWizard({ isOpen, onClose, onSuccess }: OnboardingWizardProps) {
+const billingIntervals = [
+  { months: 1, label: "Chaque mois" },
+  { months: 5, label: "Chaque 5 mois" },
+  { months: 12, label: "Chaque année" },
+];
+
+export function OnboardingWizard() {
+  const router = useRouter();
   const [step, setStep] = useState(1);
-  const [loading, setLoading] = useState(false);
+  const [loadingPlans, setLoadingPlans] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
+  const [createdLogin, setCreatedLogin] = useState("");
   const [formData, setFormData] = useState({
-    company: { name: "", email: "", phone: "", address: "", nif: "" },
-    station: { name: "", location: "" },
-    admin: { name: "", email: "", phone: "" },
+    company: { name: "", phone: "", address: "", nif: "" },
+    planId: "",
+    billingIntervalMonths: 1,
+    controller: { name: "", phone: "", password: "" },
   });
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    getActiveSubscriptionPlans()
+      .then((availablePlans) => {
+        setPlans(availablePlans);
+        if (availablePlans[0]) {
+          setFormData((current) => ({ ...current, planId: availablePlans[0].id }));
+        }
+      })
+      .catch((loadError) => {
+        console.error("Failed to load subscription plans", loadError);
+        setError("Impossible de charger les formules d'abonnement.");
+      })
+      .finally(() => setLoadingPlans(false));
+  }, []);
 
-  const nextStep = () => setStep(step + 1);
-  const prevStep = () => setStep(step - 1);
+  const selectedPlan = plans.find((plan) => plan.id === formData.planId);
+  const monthlyPrice = selectedPlan
+    ? Number(selectedPlan.price) * 30 / selectedPlan.durationDays
+    : 0;
+  const totalPrice = useMemo(
+    () => Math.round(monthlyPrice * formData.billingIntervalMonths),
+    [monthlyPrice, formData.billingIntervalMonths],
+  );
 
-  async function handleSubmit() {
-    setLoading(true);
+  function goToNextStep() {
+    setError("");
+    if (step === 1 && (!formData.company.name.trim() || !formData.company.phone.trim() || !formData.company.address.trim() || !formData.company.nif.trim())) {
+      setError("Renseignez le nom, le téléphone, l'adresse et le numéro IFU/NIF de l'entreprise.");
+      return;
+    }
+    if (step === 2 && !selectedPlan) {
+      setError("Sélectionnez une formule d'abonnement active.");
+      return;
+    }
+    setStep((current) => current + 1);
+  }
+
+  async function submitOnboarding() {
+    setError("");
+    if (!formData.controller.name.trim() || !formData.controller.phone.trim() || !formData.controller.password) {
+      setError("Renseignez le nom, le numéro et le mot de passe du contrôleur.");
+      return;
+    }
+    if (formData.controller.password.length < 8) {
+      setError("Le mot de passe doit contenir au moins 8 caractères.");
+      return;
+    }
+    if (!selectedPlan) {
+      setError("La formule sélectionnée n'est plus disponible.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
       const result = await onboardCompany(formData);
-      if (result.success) {
-        onSuccess();
-        onClose();
-      } else {
-        alert(result.error);
+      if (!result.success || !result.controllerPhone) {
+        setError(result.error || "Erreur lors de l'enregistrement de l'entreprise.");
+        return;
       }
-    } catch (error) {
-      alert("Erreur lors de l'onboarding");
+
+      setCreatedLogin(result.controllerPhone);
+      setStep(4);
+      router.refresh();
+    } catch (submitError) {
+      console.error("Company onboarding failed", submitError);
+      setError(submitError instanceof Error ? submitError.message : "Erreur lors de l'enregistrement de l'entreprise.");
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-white w-full max-w-2xl rounded-[2.5rem] shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-300">
-        <div className="p-8 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/50">
-          <div>
-            <h2 className="text-2xl font-black text-neutral-900 tracking-tight">Onboarding Client</h2>
-            <p className="text-neutral-500 text-xs font-bold uppercase mt-1 tracking-widest">Étape {step} sur 3</p>
-          </div>
-          <button onClick={onClose} className="p-3 hover:bg-white rounded-2xl transition-colors shadow-sm">
-            <X className="h-5 w-5 text-neutral-400" />
-          </button>
-        </div>
+    <div className="mx-auto max-w-4xl space-y-6">
+      <button
+        type="button"
+        onClick={() => router.push("/superadmin/companies")}
+        className="flex items-center gap-2 text-sm font-bold text-neutral-500 hover:text-neutral-900"
+      >
+        <ArrowLeft className="h-4 w-4" /> Retour aux entreprises
+      </button>
 
-        <div className="p-8">
-          {/* Progress Bar */}
-          <div className="flex gap-2 mb-10">
-            {[1, 2, 3].map((s) => (
-              <div
-                key={s}
-                className={`h-1.5 flex-1 rounded-full transition-all ${
-                  s <= step ? "bg-orange-600" : "bg-neutral-100"
-                }`}
-              />
-            ))}
+      <section className="overflow-hidden rounded-[2.5rem] border border-neutral-100 bg-white shadow-sm">
+        <header className="border-b border-neutral-100 bg-neutral-50/50 p-8">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-black tracking-tight text-neutral-900">Nouvelle entreprise</h1>
+              <p className="mt-1 text-xs font-bold uppercase tracking-widest text-neutral-500">
+                {step < 4 ? `Étape ${step} sur 3` : "Inscription terminée"}
+              </p>
+            </div>
+            {step < 4 && (
+              <div className="hidden items-center gap-2 sm:flex">
+                {[1, 2, 3].map((currentStep) => (
+                  <span
+                    key={currentStep}
+                    className={`h-2 w-12 rounded-full ${currentStep <= step ? "bg-orange-600" : "bg-neutral-200"}`}
+                  />
+                ))}
+              </div>
+            )}
           </div>
+        </header>
+
+        <div className="space-y-8 p-6 sm:p-8">
+          {error && (
+            <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-700">
+              {error}
+            </div>
+          )}
 
           {step === 1 && (
-            <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">
-              <div className="flex items-center gap-3 mb-2">
-                <div className="h-10 w-10 rounded-xl bg-orange-600 flex items-center justify-center text-white">
-                  <Building2 className="h-5 w-5" />
+            <div className="space-y-6">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-orange-600 p-3 text-white"><Building2 className="h-5 w-5" /></div>
+                <div>
+                  <h2 className="font-black text-neutral-900">Informations de l'entreprise</h2>
+                  <p className="text-sm text-neutral-500">Coordonnées du siège social et identification fiscale.</p>
                 </div>
-                <h3 className="text-lg font-black text-neutral-900">Informations Entreprise</h3>
               </div>
-              <div className="space-y-4">
-                <input
-                  placeholder="Nom de l'Entreprise"
-                  className="w-full px-6 py-4 bg-neutral-50 border-2 border-neutral-50 rounded-2xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all font-bold"
-                  value={formData.company.name}
-                  onChange={(e) => setFormData({ ...formData, company: { ...formData.company, name: e.target.value } })}
-                />
-                <div className="grid grid-cols-2 gap-4">
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="space-y-2 sm:col-span-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-neutral-500">Nom de l'entreprise</span>
                   <input
-                    placeholder="Email Contact"
-                    className="px-6 py-4 bg-neutral-50 border-2 border-neutral-50 rounded-2xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all font-bold"
-                    value={formData.company.email}
-                    onChange={(e) => setFormData({ ...formData, company: { ...formData.company, email: e.target.value } })}
+                    required
+                    value={formData.company.name}
+                    onChange={(event) => setFormData((current) => ({ ...current, company: { ...current.company, name: event.target.value } }))}
+                    placeholder="Nom légal de l'entreprise"
+                    className="w-full rounded-2xl border-2 border-neutral-100 bg-neutral-50 px-5 py-4 font-bold outline-none focus:border-orange-500"
                   />
+                </label>
+                <label className="space-y-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-neutral-500">Numéro de téléphone</span>
+                  <span className="relative block">
+                    <Phone className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+                    <input
+                      required
+                      type="tel"
+                      value={formData.company.phone}
+                      onChange={(event) => setFormData((current) => ({ ...current, company: { ...current.company, phone: event.target.value } }))}
+                      placeholder="+223 ..."
+                      className="w-full rounded-2xl border-2 border-neutral-100 bg-neutral-50 py-4 pl-11 pr-4 font-bold outline-none focus:border-orange-500"
+                    />
+                  </span>
+                </label>
+                <label className="space-y-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-neutral-500">Numéro IFU / NIF</span>
                   <input
-                    placeholder="Téléphone"
-                    className="px-6 py-4 bg-neutral-50 border-2 border-neutral-50 rounded-2xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all font-bold"
-                    value={formData.company.phone}
-                    onChange={(e) => setFormData({ ...formData, company: { ...formData.company, phone: e.target.value } })}
+                    required
+                    value={formData.company.nif}
+                    onChange={(event) => setFormData((current) => ({ ...current, company: { ...current.company, nif: event.target.value } }))}
+                    placeholder="Identifiant fiscal"
+                    className="w-full rounded-2xl border-2 border-neutral-100 bg-neutral-50 px-5 py-4 font-bold outline-none focus:border-orange-500"
                   />
-                </div>
+                </label>
+                <label className="space-y-2 sm:col-span-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-neutral-500">Adresse du siège social</span>
+                  <span className="relative block">
+                    <MapPin className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+                    <input
+                      required
+                      value={formData.company.address}
+                      onChange={(event) => setFormData((current) => ({ ...current, company: { ...current.company, address: event.target.value } }))}
+                      placeholder="Ville, quartier, rue..."
+                      className="w-full rounded-2xl border-2 border-neutral-100 bg-neutral-50 py-4 pl-11 pr-4 font-bold outline-none focus:border-orange-500"
+                    />
+                  </span>
+                </label>
               </div>
             </div>
           )}
 
           {step === 2 && (
-            <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">
-              <div className="flex items-center gap-3 mb-2">
-                <div className="h-10 w-10 rounded-xl bg-orange-600 flex items-center justify-center text-white">
-                  <MapPin className="h-5 w-5" />
+            <div className="space-y-8">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-orange-600 p-3 text-white"><CreditCard className="h-5 w-5" /></div>
+                <div>
+                  <h2 className="font-black text-neutral-900">Formule et facturation</h2>
+                  <p className="text-sm text-neutral-500">Choisissez une offre puis sa fréquence de paiement.</p>
                 </div>
-                <h3 className="text-lg font-black text-neutral-900">Première Station</h3>
               </div>
-              <div className="space-y-4">
-                <input
-                  placeholder="Nom de la Station"
-                  className="w-full px-6 py-4 bg-neutral-50 border-2 border-neutral-50 rounded-2xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all font-bold"
-                  value={formData.station.name}
-                  onChange={(e) => setFormData({ ...formData, station: { ...formData.station, name: e.target.value } })}
-                />
-                <input
-                  placeholder="Localisation (Ville, Quartier)"
-                  className="w-full px-6 py-4 bg-neutral-50 border-2 border-neutral-50 rounded-2xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all font-bold"
-                  value={formData.station.location}
-                  onChange={(e) => setFormData({ ...formData, station: { ...formData.station, location: e.target.value } })}
-                />
-              </div>
+
+              {loadingPlans ? (
+                <div className="flex items-center justify-center gap-3 py-12 text-sm font-bold text-neutral-400">
+                  <Loader2 className="h-5 w-5 animate-spin" /> Chargement des formules...
+                </div>
+              ) : plans.length === 0 ? (
+                <p className="rounded-2xl bg-amber-50 p-5 text-sm font-bold text-amber-700">Aucune formule active n'est disponible.</p>
+              ) : (
+                <>
+                  <div className="grid gap-4 md:grid-cols-3">
+                    {plans.map((plan) => (
+                      <button
+                        key={plan.id}
+                        type="button"
+                        onClick={() => setFormData((current) => ({ ...current, planId: plan.id }))}
+                        className={`rounded-2xl border-2 p-5 text-left transition-colors ${formData.planId === plan.id ? "border-orange-500 bg-orange-50/50" : "border-neutral-100 hover:border-neutral-300"}`}
+                      >
+                        <span className="text-xs font-black uppercase tracking-widest text-neutral-500">{plan.name}</span>
+                        <span className="mt-3 block text-xl font-black text-neutral-900">
+                          {Number(plan.price).toLocaleString("fr-FR")} <span className="text-xs">FCFA</span>
+                        </span>
+                        <span className="mt-1 block text-[10px] font-bold uppercase text-neutral-400">
+                          par {plan.durationDays} jours
+                        </span>
+                        <span className="mt-4 block text-xs font-bold text-neutral-600">
+                          Jusqu'à {plan.maxStations} station{plan.maxStations === 1 ? "" : "s"} · {plan.maxUsers} utilisateurs
+                        </span>
+                        {plan.description && <span className="mt-2 block text-xs text-neutral-500">{plan.description}</span>}
+                      </button>
+                    ))}
+                  </div>
+
+                  <fieldset className="space-y-3">
+                    <legend className="text-xs font-black uppercase tracking-widest text-neutral-500">Périodicité de paiement</legend>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      {billingIntervals.map((interval) => (
+                        <label
+                          key={interval.months}
+                          className={`cursor-pointer rounded-2xl border-2 p-4 ${formData.billingIntervalMonths === interval.months ? "border-orange-500 bg-orange-50/50" : "border-neutral-100"}`}
+                        >
+                          <input
+                            type="radio"
+                            name="billingInterval"
+                            value={interval.months}
+                            checked={formData.billingIntervalMonths === interval.months}
+                            onChange={() => setFormData((current) => ({ ...current, billingIntervalMonths: interval.months }))}
+                            className="sr-only"
+                          />
+                          <span className="block text-sm font-black text-neutral-900">{interval.label}</span>
+                          <span className="mt-1 block text-xs font-bold text-neutral-500">
+                            {selectedPlan ? `${totalPrice.toLocaleString("fr-FR")} FCFA par échéance` : "Choisissez une formule"}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+
+                  {selectedPlan && (
+                    <div className="rounded-2xl bg-neutral-900 p-5 text-white">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="text-xs font-black uppercase tracking-widest text-neutral-400">Montant de la première échéance</p>
+                          <p className="mt-1 text-xs text-neutral-300">
+                            {selectedPlan.name} · {formData.billingIntervalMonths} mois · {selectedPlan.maxUsers} comptes maximum
+                          </p>
+                        </div>
+                        <p className="whitespace-nowrap text-xl font-black text-orange-400">{totalPrice.toLocaleString("fr-FR")} FCFA</p>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
 
           {step === 3 && (
-            <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">
-              <div className="flex items-center gap-3 mb-2">
-                <div className="h-10 w-10 rounded-xl bg-orange-600 flex items-center justify-center text-white">
-                  <User className="h-5 w-5" />
+            <div className="space-y-6">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-orange-600 p-3 text-white"><UserRound className="h-5 w-5" /></div>
+                <div>
+                  <h2 className="font-black text-neutral-900">Compte du contrôleur</h2>
+                  <p className="text-sm text-neutral-500">Ces identifiants seront remis au contrôleur de l'entreprise.</p>
                 </div>
-                <h3 className="text-lg font-black text-neutral-900">Administrateur (PDG)</h3>
               </div>
-              <div className="space-y-4">
-                <input
-                  placeholder="Nom Complet"
-                  className="w-full px-6 py-4 bg-neutral-50 border-2 border-neutral-50 rounded-2xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all font-bold"
-                  value={formData.admin.name}
-                  onChange={(e) => setFormData({ ...formData, admin: { ...formData.admin, name: e.target.value } })}
-                />
-                <div className="grid grid-cols-2 gap-4">
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="space-y-2 sm:col-span-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-neutral-500">Nom complet</span>
                   <input
-                    placeholder="Email"
-                    className="px-6 py-4 bg-neutral-50 border-2 border-neutral-50 rounded-2xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all font-bold"
-                    value={formData.admin.email}
-                    onChange={(e) => setFormData({ ...formData, admin: { ...formData.admin, email: e.target.value } })}
+                    required
+                    value={formData.controller.name}
+                    onChange={(event) => setFormData((current) => ({ ...current, controller: { ...current.controller, name: event.target.value } }))}
+                    placeholder="Nom et prénom"
+                    className="w-full rounded-2xl border-2 border-neutral-100 bg-neutral-50 px-5 py-4 font-bold outline-none focus:border-orange-500"
                   />
+                </label>
+                <label className="space-y-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-neutral-500">Numéro de téléphone / identifiant</span>
                   <input
-                    placeholder="Téléphone"
-                    className="px-6 py-4 bg-neutral-50 border-2 border-neutral-50 rounded-2xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all font-bold"
-                    value={formData.admin.phone}
-                    onChange={(e) => setFormData({ ...formData, admin: { ...formData.admin, phone: e.target.value } })}
+                    required
+                    type="tel"
+                    value={formData.controller.phone}
+                    onChange={(event) => setFormData((current) => ({ ...current, controller: { ...current.controller, phone: event.target.value } }))}
+                    placeholder="+223 ..."
+                    className="w-full rounded-2xl border-2 border-neutral-100 bg-neutral-50 px-5 py-4 font-bold outline-none focus:border-orange-500"
                   />
-                </div>
+                </label>
+                <label className="space-y-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-neutral-500">Mot de passe (8 caractères minimum)</span>
+                  <input
+                    required
+                    type="password"
+                    minLength={8}
+                    value={formData.controller.password}
+                    onChange={(event) => setFormData((current) => ({ ...current, controller: { ...current.controller, password: event.target.value } }))}
+                    placeholder="Créer un mot de passe"
+                    className="w-full rounded-2xl border-2 border-neutral-100 bg-neutral-50 px-5 py-4 font-bold outline-none focus:border-orange-500"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-2xl bg-orange-50 p-5 text-sm text-orange-900">
+                <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-orange-600" />
+                <p>
+                  Le contrôleur se connectera avec son numéro et ce mot de passe. Le compte du contrôleur est inclus dans la limite de{" "}
+                  <strong>{selectedPlan?.maxUsers ?? 0} utilisateurs</strong> du forfait.
+                </p>
               </div>
             </div>
           )}
 
-          <div className="flex gap-4 mt-12">
-            {step > 1 ? (
+          {step === 4 && (
+            <div className="mx-auto max-w-xl space-y-6 py-6 text-center">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+                <CheckCircle2 className="h-9 w-9" />
+              </div>
+              <div>
+                <h2 className="text-2xl font-black text-neutral-900">Entreprise enregistrée</h2>
+                <p className="mt-2 text-sm text-neutral-500">Transmettez ces identifiants au contrôleur. Le mot de passe ne sera plus affiché après fermeture.</p>
+              </div>
+              <div className="space-y-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-6 text-left">
+                <p className="text-xs font-black uppercase tracking-widest text-neutral-400">Identifiant de connexion</p>
+                <p className="text-lg font-black text-neutral-900">{createdLogin}</p>
+                <p className="pt-2 text-xs font-black uppercase tracking-widest text-neutral-400">Mot de passe temporaire</p>
+                <p className="break-all font-mono text-lg font-bold text-neutral-900">{formData.controller.password}</p>
+              </div>
               <button
-                onClick={prevStep}
-                className="flex-1 py-4 px-6 border-2 border-neutral-100 rounded-2xl text-[10px] font-black text-neutral-400 hover:bg-neutral-50 transition-all uppercase tracking-widest flex items-center justify-center gap-2"
+                type="button"
+                onClick={() => router.push("/superadmin/companies")}
+                className="w-full rounded-2xl bg-neutral-900 px-6 py-4 text-xs font-black uppercase tracking-widest text-white hover:bg-orange-600"
               >
-                <ChevronLeft className="h-4 w-4" /> Retour
+                Retour aux entreprises
               </button>
-            ) : (
-              <button
-                onClick={onClose}
-                className="flex-1 py-4 px-6 border-2 border-neutral-100 rounded-2xl text-[10px] font-black text-neutral-400 hover:bg-neutral-50 transition-all uppercase tracking-widest"
-              >
-                Annuler
-              </button>
-            )}
+            </div>
+          )}
 
-            {step < 3 ? (
+          {step < 4 && (
+            <div className="flex gap-3 border-t border-neutral-100 pt-6">
               <button
-                onClick={nextStep}
-                className="flex-[2] py-4 px-6 bg-[#171717] text-white rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] hover:bg-orange-600 transition-all shadow-xl shadow-neutral-900/10 flex items-center justify-center gap-2"
+                type="button"
+                onClick={() => step === 1 ? router.push("/superadmin/companies") : setStep((current) => current - 1)}
+                className="flex-1 rounded-2xl border-2 border-neutral-100 px-5 py-4 text-xs font-black uppercase tracking-widest text-neutral-500 hover:bg-neutral-50"
               >
-                Suivant <ChevronRight className="h-4 w-4" />
+                {step === 1 ? "Annuler" : <><ChevronLeft className="mr-1 inline h-4 w-4" /> Retour</>}
               </button>
-            ) : (
-              <button
-                onClick={handleSubmit}
-                disabled={loading}
-                className="flex-[2] py-4 px-6 bg-orange-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] hover:bg-orange-700 transition-all shadow-xl shadow-orange-900/20 disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <><CheckCircle2 className="h-4 w-4" /> Finaliser l'Onboarding</>}
-              </button>
-            )}
-          </div>
+              {step < 3 ? (
+                <button
+                  type="button"
+                  disabled={step === 2 && (loadingPlans || plans.length === 0)}
+                  onClick={goToNextStep}
+                  className="flex-[2] rounded-2xl bg-neutral-900 px-5 py-4 text-xs font-black uppercase tracking-widest text-white hover:bg-orange-600 disabled:opacity-50"
+                >
+                  Suivant <ChevronRight className="ml-1 inline h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={submitOnboarding}
+                  disabled={submitting}
+                  className="flex-[2] rounded-2xl bg-orange-600 px-5 py-4 text-xs font-black uppercase tracking-widest text-white hover:bg-orange-700 disabled:opacity-50"
+                >
+                  {submitting ? <><Loader2 className="mr-2 inline h-4 w-4 animate-spin" /> Enregistrement...</> : "Enregistrer l'entreprise"}
+                </button>
+              )}
+            </div>
+          )}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

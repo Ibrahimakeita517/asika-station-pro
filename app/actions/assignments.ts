@@ -1,12 +1,19 @@
 "use server";
 
 import { db } from "@/db";
-import { pumps, nozzles, shifts, meterReadings, handovers } from "@/db/schema";
+import { pumps, nozzles, shifts, meterReadings, handovers, users } from "@/db/schema";
 import { eq, and, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { requireTenantStation } from "@/lib/tenant-security";
 
 export async function getStationEquipments(stationId: string) {
   try {
+    await requireTenantStation(
+      ["GERANT"],
+      stationId,
+      "Vous n'êtes pas autorisé à consulter cette station.",
+    );
+
     const stationPumps = await db.query.pumps.findMany({
       where: eq(pumps.stationId, stationId),
       with: {
@@ -30,6 +37,31 @@ export async function openShift(formData: FormData) {
   }
 
   try {
+    const { user: manager, companyId } = await requireTenantStation(
+      ["GERANT"],
+      stationId,
+      "Vous n'êtes pas autorisé à ouvrir un service dans cette station.",
+    );
+    const [pompiste] = await db.select({ id: users.id })
+      .from(users)
+      .where(and(
+        eq(users.id, pompisteId),
+        eq(users.companyId, companyId),
+        eq(users.stationId, stationId),
+        eq(users.role, "POMPISTE"),
+      ))
+      .limit(1);
+    const authorizedNozzles = await db.select({ id: nozzles.id })
+      .from(nozzles)
+      .innerJoin(pumps, eq(nozzles.pumpId, pumps.id))
+      .where(and(
+        inArray(nozzles.id, nozzleIds),
+        eq(pumps.stationId, stationId),
+      ));
+    if (!pompiste || authorizedNozzles.length !== new Set(nozzleIds).size) {
+      return { success: false, error: "Le pompiste ou les équipements n'appartiennent pas à votre station." };
+    }
+
     // 1. Créer le shift
     const [newShift] = await db.insert(shifts).values({
       pompisteId,

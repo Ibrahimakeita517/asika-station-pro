@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { format, isWithinInterval, startOfDay, endOfDay, startOfWeek, startOfMonth } from "date-fns";
 import { fr } from "date-fns/locale";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 interface Receipt {
   id: string;
@@ -81,7 +82,7 @@ export default function CashAuditControl({ receipts }: Props) {
             <Banknote className="h-24 w-24" />
           </div>
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-2">Ventes Théoriques</p>
-          <p className="text-3xl font-black text-slate-900 font-mono">{stats.totalExpected.toLocaleString()} <span className="text-sm font-bold text-slate-400">F</span></p>
+          <p className="text-3xl font-black text-slate-900 font-mono"><CurrencyAmount amount={stats.totalExpected} /></p>
           <div className="mt-4 flex items-center gap-2 text-[10px] font-bold text-slate-500 bg-slate-50 px-3 py-1 rounded-full w-fit">
             <div className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse"></div>
             Calculé via Index Pistolets
@@ -90,7 +91,7 @@ export default function CashAuditControl({ receipts }: Props) {
 
         <div className="bg-white p-8 rounded-[2.5rem] border border-slate-100 shadow-sm">
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-2">Confirmé Gérant</p>
-          <p className="text-3xl font-black text-emerald-600 font-mono">{stats.totalReceived.toLocaleString()} <span className="text-sm font-bold text-emerald-400">F</span></p>
+          <p className="text-3xl font-black text-emerald-600 font-mono"><CurrencyAmount amount={stats.totalReceived} /></p>
           <div className="mt-4 flex items-center gap-2 text-[10px] font-black text-emerald-600">
             <CheckCircle2 className="h-4 w-4" />
             {stats.recoveryRate.toFixed(1)}% de recouvrement
@@ -106,7 +107,7 @@ export default function CashAuditControl({ receipts }: Props) {
             "text-3xl font-black font-mono",
             stats.totalGap < 0 ? "text-rose-600" : stats.totalGap > 0 ? "text-emerald-600" : "text-slate-900"
           )}>
-            {stats.totalGap.toLocaleString()} <span className="text-sm font-bold opacity-50">F</span>
+            <CurrencyAmount amount={stats.totalGap} />
           </p>
           <div className="mt-4 flex items-center gap-2 text-[10px] font-black uppercase text-rose-500">
              {stats.totalGap < 0 ? (

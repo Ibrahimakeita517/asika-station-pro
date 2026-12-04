@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { users, shifts, meterReadings, nozzles, pumps, handovers } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import { cookies } from "next/headers";
 import {
   PlayCircle,
@@ -20,7 +20,7 @@ import { redirect } from "next/navigation";
 export default async function ServicesSupervisionPage() {
   const user = await getSessionUser();
 
-  if (!user || user.role !== 'GERANT') {
+  if (!user || user.role !== 'GERANT' || !user.companyId) {
     redirect('/login');
   }
 
@@ -51,20 +51,26 @@ export default async function ServicesSupervisionPage() {
   });
 
   // Récupérer les passations en attente de validation par le gérant
-  const pendingHandovers = await db.query.handovers.findMany({
-    where: eq(handovers.status, "PENDING"),
-    with: {
-      outgoingShift: {
+  const pendingHandoverIds = await db.select({ id: handovers.id })
+    .from(handovers)
+    .innerJoin(shifts, eq(handovers.outgoingShiftId, shifts.id))
+    .where(and(
+      eq(handovers.status, "PENDING"),
+      eq(shifts.stationId, stationId),
+    ));
+  const stationHandovers = pendingHandoverIds.length
+    ? await db.query.handovers.findMany({
+        where: inArray(handovers.id, pendingHandoverIds.map((handover) => handover.id)),
         with: {
-          pompiste: true,
-          station: true
+          outgoingShift: {
+            with: {
+              pompiste: true,
+              station: true
+            }
+          }
         }
-      }
-    }
-  });
-
-  // Filtrer pour la station actuelle
-  const stationHandovers = pendingHandovers.filter(h => h.outgoingShift.stationId === stationId);
+      })
+    : [];
 
   return (
     <div className="p-6 space-y-6">

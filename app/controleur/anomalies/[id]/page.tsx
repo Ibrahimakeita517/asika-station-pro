@@ -21,10 +21,11 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { auth } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { db } from "@/db";
 import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { redirect } from "next/navigation";
 
 const SEVERITY_COLORS = {
   LOW: "bg-blue-100 text-blue-800 border-blue-200",
@@ -44,9 +45,9 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 export default async function AnomalyDetailPage({ params }: { params: { id: string } }) {
-  const { data: sessionData } = await auth.getSession();
-  const userId = sessionData?.user?.id;
-  if (!userId) return null;
+  const user = await getSessionUser();
+  if (!user || !user.companyId || !["CONTROLEUR", "ADMIN", "PDG"].includes(user.role)) redirect("/login");
+  const userId = user.id;
 
   const anomaly = await getAnomalyById(params.id);
 
@@ -56,8 +57,11 @@ export default async function AnomalyDetailPage({ params }: { params: { id: stri
 
   // Récupérer la liste des gérants pour la station ou la compagnie pour les demandes d'explication
   const managers = await db.query.users.findMany({
-    where: eq(users.companyId, anomaly.companyId),
-    // Filtrer par rôle idéalement, mais on va afficher tout le monde pour l'instant
+    where: and(
+      eq(users.companyId, anomaly.companyId),
+      eq(users.stationId, anomaly.stationId),
+      eq(users.role, "GERANT"),
+    ),
   });
 
   return (

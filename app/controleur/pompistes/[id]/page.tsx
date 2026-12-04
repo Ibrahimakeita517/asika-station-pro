@@ -20,15 +20,16 @@ import { getSessionUser } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function PompisteDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const userSession = await getSessionUser();
-  if (!userSession) redirect("/login");
+  if (!userSession || !userSession.companyId || !["CONTROLEUR", "ADMIN", "PDG"].includes(userSession.role)) redirect("/login");
 
   const { id } = await params;
 
   const pompiste = await db.query.users.findFirst({
-    where: eq(users.id, id),
+    where: and(eq(users.id, id), eq(users.companyId, userSession.companyId)),
     with: {
       station: true,
       shifts: {
@@ -108,7 +109,7 @@ export default async function PompisteDetailPage({ params }: { params: Promise<{
           unpaidDebtsTotal > 0 ? "bg-rose-50 border-rose-100 text-rose-700" : "bg-emerald-50 border-emerald-100 text-emerald-700"
         )}>
           <p className="text-[9px] font-black uppercase tracking-widest mb-2 opacity-60">Dettes Impayées</p>
-          <div className="text-3xl font-black tabular-nums">{unpaidDebtsTotal.toLocaleString()} F</div>
+          <div className="text-3xl font-black tabular-nums"><CurrencyAmount amount={unpaidDebtsTotal} /></div>
           <p className="text-[9px] font-bold uppercase mt-1">{unpaidDebtsTotal > 0 ? "Solde débiteur" : "Aucune dette"}</p>
         </div>
       </div>
@@ -125,7 +126,7 @@ export default async function PompisteDetailPage({ params }: { params: Promise<{
          <div className="bg-white p-6 rounded-[2.5rem] border border-slate-100 shadow-sm">
             <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2">Écart Cumulé</p>
             <div className={cn("text-2xl font-black", totalGap < 0 ? "text-rose-600" : "text-emerald-600")}>
-               {totalGap.toLocaleString()} <span className="text-xs font-black opacity-40">F</span>
+               <CurrencyAmount amount={totalGap} />
             </div>
          </div>
          <div className="bg-slate-900 p-6 rounded-[2.5rem] shadow-xl text-white">
@@ -177,14 +178,14 @@ export default async function PompisteDetailPage({ params }: { params: Promise<{
                         {liters.toLocaleString()} L
                       </td>
                       <td className="px-6 py-5 text-right font-black text-xs text-slate-900">
-                        {Number(shift.totalAmountCalculated).toLocaleString()} F
+                        <CurrencyAmount amount={shift.totalAmountCalculated || 0} />
                       </td>
                       <td className="px-6 py-5 text-center">
                         <div className={cn(
                           "inline-flex px-2 py-0.5 rounded-full text-[9px] font-black uppercase",
                           gap === 0 ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"
                         )}>
-                          {gap.toLocaleString()} F
+                          <CurrencyAmount amount={gap} />
                         </div>
                       </td>
                     </tr>
@@ -207,7 +208,7 @@ export default async function PompisteDetailPage({ params }: { params: Promise<{
                       <p className="text-[10px] font-black text-rose-700 uppercase tracking-widest">{debt.reason || "Écart de caisse"}</p>
                       <p className="text-[9px] text-rose-400 font-bold uppercase">{format(new Date(debt.createdAt), "dd/MM/yyyy")}</p>
                     </div>
-                    <span className="text-sm font-black text-rose-700">{Number(debt.amount).toLocaleString()} F</span>
+                    <span className="text-sm font-black text-rose-700"><CurrencyAmount amount={debt.amount} /></span>
                   </div>
                 ))}
               </div>

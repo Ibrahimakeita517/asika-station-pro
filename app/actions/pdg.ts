@@ -2,6 +2,8 @@
 
 import { db } from "@/db";
 import {
+  companies,
+  companySettings,
   stations,
   meterReadings,
   cashReceipts,
@@ -13,38 +15,203 @@ import {
   anomalies,
   expenses,
   stationBudgets,
-  auditReports
+  auditReports,
 } from "@/db/schema";
-import { sql, eq, and, desc, or } from "drizzle-orm";
+import { sql, eq, and, desc, or, inArray } from "drizzle-orm";
+import { requireTenantUser } from "@/lib/tenant-security";
+import { revalidatePath } from "next/cache";
+import {
+  convertFromXof,
+  convertToXof,
+  getCompanyCurrencyConfig,
+} from "@/lib/company-currency";
+import { formatCompanyCurrency } from "@/lib/currency-shared";
+
+const DEFAULT_EXPENSE_APPROVAL_THRESHOLD = "500000";
+const DEFAULT_CASH_GAP_ALERT_THRESHOLD = "25000";
+async function requirePdgCompanyId() {
+  const user = await requireTenantUser(["PDG"], "Accès réservé au dirigeant de l'entreprise.");
+  return user.companyId;
+}
+
+async function getCompanyStationIds(companyId: string) {
+  const companyStations = await db.select({ id: stations.id })
+    .from(stations)
+    .where(eq(stations.companyId, companyId));
+  return companyStations.map((station) => station.id);
+}
+
+export async function getPdgCompanySettings() {
+  const companyId = await requirePdgCompanyId();
+  const [[company], [settings]] = await Promise.all([
+    db.select({
+      name: companies.name,
+      nif: companies.nif,
+      address: companies.address,
+    })
+      .from(companies)
+      .where(eq(companies.id, companyId))
+      .limit(1),
+    db.select({
+      expenseApprovalThreshold: companySettings.expenseApprovalThreshold,
+      cashGapAlertThreshold: companySettings.cashGapAlertThreshold,
+    })
+      .from(companySettings)
+      .where(eq(companySettings.companyId, companyId))
+      .limit(1),
+  ]);
+  if (!company) throw new Error("Entreprise introuvable.");
+
+  const currencyConfig = await getCompanyCurrencyConfig(companyId);
+
+  return {
+    ...company,
+    currency: "FCFA",
+    expenseApprovalThreshold: String(Number(convertFromXof(
+      Number(settings?.expenseApprovalThreshold || DEFAULT_EXPENSE_APPROVAL_THRESHOLD),
+      "FCFA",
+      currencyConfig.rates,
+    ).toFixed(2))),
+    cashGapAlertThreshold: String(Number(convertFromXof(
+      Number(settings?.cashGapAlertThreshold || DEFAULT_CASH_GAP_ALERT_THRESHOLD),
+      "FCFA",
+      currencyConfig.rates,
+    ).toFixed(2))),
+  };
+}
+
+export async function updatePdgCompanySettings(input: {
+  name: string;
+  nif: string;
+  address: string;
+  currency: string;
+  expenseApprovalThreshold: string;
+  cashGapAlertThreshold: string;
+}) {
+  const companyId = await requirePdgCompanyId();
+  if (!input || typeof input !== "object") {
+    return { success: false as const, error: "Les paramètres reçus sont invalides." };
+  }
+
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  const nif = typeof input.nif === "string" ? input.nif.trim() : "";
+  const address = typeof input.address === "string" ? input.address.trim() : "";
+  const currency = typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
+  const expenseThreshold = typeof input.expenseApprovalThreshold === "string"
+    ? input.expenseApprovalThreshold.trim()
+    : "";
+  const cashGapThreshold = typeof input.cashGapAlertThreshold === "string"
+    ? input.cashGapAlertThreshold.trim()
+    : "";
+
+  if (!name || name.length > 120 || nif.length > 80 || address.length > 300) {
+    return { success: false as const, error: "Vérifiez le nom, le NIF et l'adresse de l'entreprise." };
+  }
+  if (currency !== "FCFA") {
+    return { success: false as const, error: "La devise choisie n'est pas prise en charge." };
+  }
+  if (!/^\d{1,15}(?:\.\d{1,2})?$/.test(expenseThreshold) || !/^\d{1,15}(?:\.\d{1,2})?$/.test(cashGapThreshold)) {
+    return { success: false as const, error: "Les seuils doivent être des montants positifs ou nuls avec deux décimales au maximum." };
+  }
+
+  try {
+    const currencyConfig = await getCompanyCurrencyConfig(companyId);
+    const expenseThresholdXof = convertToXof(Number(expenseThreshold), "FCFA", currencyConfig.rates);
+    const cashGapThresholdXof = convertToXof(Number(cashGapThreshold), "FCFA", currencyConfig.rates);
+
+    await db.transaction(async (tx) => {
+      const [company] = await tx.select({ id: companies.id })
+        .from(companies)
+        .where(eq(companies.id, companyId))
+        .for("update")
+        .limit(1);
+      if (!company) throw new Error("Entreprise introuvable.");
+
+      await tx.update(companies)
+        .set({
+          name,
+          nif: nif || null,
+          address: address || null,
+        })
+        .where(eq(companies.id, companyId));
+
+      await tx.insert(companySettings).values({
+        companyId,
+        currency,
+        expenseApprovalThreshold: String(expenseThresholdXof),
+        cashGapAlertThreshold: String(cashGapThresholdXof),
+        updatedAt: new Date(),
+      }).onConflictDoUpdate({
+        target: companySettings.companyId,
+        set: {
+          currency,
+          expenseApprovalThreshold: String(expenseThresholdXof),
+          cashGapAlertThreshold: String(cashGapThresholdXof),
+          updatedAt: new Date(),
+        },
+      });
+    });
+
+    revalidatePath("/pdg/settings");
+    revalidatePath("/pdg/approvals");
+    revalidatePath("/pdg/dashboard");
+    return {
+      success: true as const,
+      settings: {
+        name,
+        nif,
+        address,
+        currency,
+        expenseApprovalThreshold: expenseThreshold,
+        cashGapAlertThreshold: cashGapThreshold,
+      },
+    };
+  } catch (error) {
+    console.error("Error updating PDG company settings:", error);
+    return { success: false as const, error: "Impossible d'enregistrer les paramètres de l'entreprise." };
+  }
+}
 
 export async function getPdgDashboardStats() {
+  const companyId = await requirePdgCompanyId();
   try {
     // 1. Chiffre d'Affaires Global (depuis les relevés d'index)
     const salesRes = await db.select({
-      totalAmount: sql<string>`sum(amount)`,
-      totalLiters: sql<string>`sum(liters_sold)`
-    }).from(meterReadings);
+      totalAmount: sql<string>`sum(${meterReadings.amount})`,
+      totalLiters: sql<string>`sum(${meterReadings.litersSold})`
+    })
+      .from(meterReadings)
+      .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
+      .innerJoin(stations, eq(shifts.stationId, stations.id))
+      .where(eq(stations.companyId, companyId));
 
     const totalAmount = parseFloat(salesRes[0]?.totalAmount || "0");
     const totalLiters = parseFloat(salesRes[0]?.totalLiters || "0");
 
     // 2. Écart Global (depuis les réceptions de cash)
     const gapRes = await db.select({
-      totalGap: sql<string>`sum(gap)`
-    }).from(cashReceipts);
+      totalGap: sql<string>`sum(${cashReceipts.gap})`
+    })
+      .from(cashReceipts)
+      .innerJoin(shifts, eq(cashReceipts.shiftId, shifts.id))
+      .innerJoin(stations, eq(shifts.stationId, stations.id))
+      .where(eq(stations.companyId, companyId));
 
     const totalGap = parseFloat(gapRes[0]?.totalGap || "0");
 
     // 3. Nombre de Stations
     const stationsRes = await db.select({
       count: sql<number>`count(*)`
-    }).from(stations);
+    }).from(stations).where(eq(stations.companyId, companyId));
 
     const stationCount = Number(stationsRes[0]?.count || 0);
 
     // 4. Dernières approbations en attente
     const pendingApprovals = await db.query.approvalRequests.findMany({
-      where: eq(approvalRequests.status, "PENDING"),
+      where: and(
+        eq(approvalRequests.companyId, companyId),
+        eq(approvalRequests.status, "PENDING"),
+      ),
       with: {
         station: true,
         requester: true
@@ -69,6 +236,7 @@ export async function getPdgDashboardStats() {
 }
 
 export async function getStationsPerformance() {
+  const companyId = await requirePdgCompanyId();
   try {
     const results = await db.select({
       id: stations.id,
@@ -80,11 +248,12 @@ export async function getStationsPerformance() {
     .from(stations)
     .leftJoin(shifts, eq(stations.id, shifts.stationId))
     .leftJoin(meterReadings, eq(shifts.id, meterReadings.shiftId))
+    .where(eq(stations.companyId, companyId))
     .groupBy(stations.id, stations.name, stations.location);
 
     // Récupérer les gérants pour chaque station
     const stationManagers = await db.query.users.findMany({
-      where: eq(users.role, "GERANT")
+      where: and(eq(users.companyId, companyId), eq(users.role, "GERANT"))
     });
 
     // Récupérer le niveau de stock moyen par station
@@ -93,6 +262,8 @@ export async function getStationsPerformance() {
       avgStockPercent: sql<string>`AVG(current_stock / capacity * 100)`
     })
     .from(tanks)
+    .innerJoin(stations, eq(tanks.stationId, stations.id))
+    .where(eq(stations.companyId, companyId))
     .groupBy(tanks.stationId);
 
     return results.map(s => {
@@ -113,8 +284,12 @@ export async function getStationsPerformance() {
 }
 
 export async function getPendingApprovals() {
+  const companyId = await requirePdgCompanyId();
   return await db.query.approvalRequests.findMany({
-    where: eq(approvalRequests.status, "PENDING"),
+    where: and(
+      eq(approvalRequests.companyId, companyId),
+      eq(approvalRequests.status, "PENDING"),
+    ),
     with: {
       station: true,
       requester: true
@@ -124,15 +299,100 @@ export async function getPendingApprovals() {
 }
 
 export async function decideApproval(id: string, status: "APPROVED" | "REJECTED", note?: string) {
-  try {
-    await db.update(approvalRequests)
-      .set({
-        status,
-        decisionNote: note,
-        decidedAt: new Date()
-      })
-      .where(eq(approvalRequests.id, id));
+  const companyId = await requirePdgCompanyId();
+  if (status !== "APPROVED" && status !== "REJECTED") {
+    return { success: false, error: "Décision invalide." };
+  }
 
+  try {
+    const updated = await db.transaction(async (tx) => {
+      const [request] = await tx.select({
+        id: approvalRequests.id,
+        type: approvalRequests.type,
+        stationId: approvalRequests.stationId,
+        requesterId: approvalRequests.requesterId,
+        title: approvalRequests.title,
+        description: approvalRequests.description,
+        amount: approvalRequests.amount,
+        relatedObjectId: approvalRequests.relatedObjectId,
+      })
+        .from(approvalRequests)
+        .where(and(
+          eq(approvalRequests.id, id),
+          eq(approvalRequests.companyId, companyId),
+          eq(approvalRequests.status, "PENDING"),
+        ))
+        .for("update")
+        .limit(1);
+      if (!request) return false;
+
+      let relatedObjectId = request.relatedObjectId;
+      if (request.type === "EXPENSE" && status === "APPROVED") {
+        const categories = [
+          "PETITES_DEPENSES",
+          "ENTRETIEN",
+          "FOURNITURES",
+          "CONSOMMABLES",
+          "REPARATION_URGENTE",
+          "AUTRE",
+        ];
+        if (!categories.includes(request.title) || !request.amount) {
+          throw new Error("Les informations de la dépense en attente sont invalides.");
+        }
+
+        const [station] = await tx.select({ id: stations.id })
+          .from(stations)
+          .where(and(
+            eq(stations.id, request.stationId),
+            eq(stations.companyId, companyId),
+          ))
+          .limit(1);
+        const [requester] = await tx.select({ id: users.id })
+          .from(users)
+          .where(and(
+            eq(users.id, request.requesterId),
+            eq(users.companyId, companyId),
+            eq(users.role, "GERANT"),
+          ))
+          .limit(1);
+        if (!station || !requester) {
+          throw new Error("La station ou le gérant de cette demande n'appartient plus à l'entreprise.");
+        }
+
+        const [expense] = await tx.insert(expenses).values({
+          stationId: request.stationId,
+          recordedById: request.requesterId,
+          category: request.title,
+          description: request.description,
+          amount: request.amount,
+          date: new Date(),
+        }).returning({ id: expenses.id });
+        relatedObjectId = expense.id;
+      }
+
+      await tx.update(approvalRequests)
+        .set({
+          status,
+          decisionNote: note,
+          decidedAt: new Date(),
+          relatedObjectId,
+        })
+        .where(and(
+          eq(approvalRequests.id, request.id),
+          eq(approvalRequests.companyId, companyId),
+          eq(approvalRequests.status, "PENDING"),
+        ));
+      return true;
+    });
+
+    if (!updated) {
+      return { success: false, error: "Demande introuvable pour votre entreprise." };
+    }
+
+    revalidatePath("/pdg/approvals");
+    revalidatePath("/pdg/expenses");
+    revalidatePath("/controleur/expenses");
+    revalidatePath("/gerant/expenses");
     return { success: true };
   } catch (error) {
     console.error("Error deciding approval:", error);
@@ -141,25 +401,35 @@ export async function decideApproval(id: string, status: "APPROVED" | "REJECTED"
 }
 
 export async function getGlobalStockStatus() {
+  const companyId = await requirePdgCompanyId();
+  const stationIds = await getCompanyStationIds(companyId);
   try {
     const stockRes = await db.select({
       fuelType: tanks.fuelType,
       totalStock: sql<string>`sum(current_stock)`,
       totalCapacity: sql<string>`sum(capacity)`,
       stationCount: sql<number>`count(distinct station_id)`
-    }).from(tanks).groupBy(tanks.fuelType);
+    })
+      .from(tanks)
+      .innerJoin(stations, eq(tanks.stationId, stations.id))
+      .where(eq(stations.companyId, companyId))
+      .groupBy(tanks.fuelType);
 
-    const recentDeliveries = await db.query.deliveries.findMany({
-      with: {
-        station: true,
-        supplier: true
-      },
-      orderBy: [desc(deliveries.receivedAt)],
-      limit: 10
-    });
+    const recentDeliveries = stationIds.length
+      ? await db.query.deliveries.findMany({
+          where: inArray(deliveries.stationId, stationIds),
+          with: {
+            station: true,
+            supplier: true
+          },
+          orderBy: [desc(deliveries.receivedAt)],
+          limit: 10
+        })
+      : [];
 
     const anomaliesRes = await db.query.anomalies.findMany({
       where: and(
+        eq(anomalies.companyId, companyId),
         eq(anomalies.status, "NEW"),
         sql`${anomalies.severity} IN ('HIGH', 'CRITICAL')`
       ),
@@ -188,20 +458,28 @@ export async function getGlobalStockStatus() {
 }
 
 export async function getFinancesData() {
+  const companyId = await requirePdgCompanyId();
+  const stationIds = await getCompanyStationIds(companyId);
   try {
-    const allExpenses = await db.query.expenses.findMany({
-      with: {
-        station: true,
-      },
-      orderBy: [desc(expenses.date)]
-    });
+    const allExpenses = stationIds.length
+      ? await db.query.expenses.findMany({
+          where: inArray(expenses.stationId, stationIds),
+          with: {
+            station: true,
+          },
+          orderBy: [desc(expenses.date)]
+        })
+      : [];
 
     const totalExpenses = allExpenses.reduce((acc, exp) => acc + parseFloat(exp.amount), 0);
 
     // Récupérer les budgets
     const allBudgets = await db.select({
       totalPlanned: sql<string>`sum(amount_planned)`
-    }).from(stationBudgets);
+    })
+      .from(stationBudgets)
+      .innerJoin(stations, eq(stationBudgets.stationId, stations.id))
+      .where(eq(stations.companyId, companyId));
 
     const totalPlanned = parseFloat(allBudgets[0]?.totalPlanned || "0");
 
@@ -221,6 +499,7 @@ export async function getFinancesData() {
 }
 
 export async function getSalesData() {
+  const companyId = await requirePdgCompanyId();
   try {
     const salesByStation = await db.select({
       stationId: stations.id,
@@ -231,12 +510,17 @@ export async function getSalesData() {
     .from(stations)
     .leftJoin(shifts, eq(stations.id, shifts.stationId))
     .leftJoin(meterReadings, eq(shifts.id, meterReadings.shiftId))
+    .where(eq(stations.companyId, companyId))
     .groupBy(stations.id, stations.name);
 
     const globalStats = await db.select({
       totalVolume: sql<string>`COALESCE(SUM(liters_sold), 0)`,
       totalAmount: sql<string>`COALESCE(SUM(amount), 0)`,
-    }).from(meterReadings);
+    })
+      .from(meterReadings)
+      .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
+      .innerJoin(stations, eq(shifts.stationId, stations.id))
+      .where(eq(stations.companyId, companyId));
 
     return {
       salesByStation: salesByStation.map(s => ({
@@ -256,6 +540,7 @@ export async function getSalesData() {
 }
 
 export async function getGlobalTrends() {
+  const companyId = await requirePdgCompanyId();
   try {
     // Agrégation par jour sur les 30 derniers jours
     const last30Days = await db.select({
@@ -264,7 +549,12 @@ export async function getGlobalTrends() {
       liters: sql<string>`SUM(${meterReadings.litersSold})`
     })
     .from(meterReadings)
-    .where(sql`${meterReadings.createdAt} > NOW() - INTERVAL '30 days'`)
+    .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
+    .innerJoin(stations, eq(shifts.stationId, stations.id))
+    .where(and(
+      eq(stations.companyId, companyId),
+      sql`${meterReadings.createdAt} > NOW() - INTERVAL '30 days'`,
+    ))
     .groupBy(sql`DATE_TRUNC('day', ${meterReadings.createdAt})`)
     .orderBy(sql`DATE_TRUNC('day', ${meterReadings.createdAt})`);
 
@@ -278,7 +568,10 @@ export async function getGlobalTrends() {
     .from(meterReadings)
     .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
     .innerJoin(stations, eq(shifts.stationId, stations.id))
-    .where(sql`${meterReadings.createdAt} > NOW() - INTERVAL '7 days'`)
+    .where(and(
+      eq(stations.companyId, companyId),
+      sql`${meterReadings.createdAt} > NOW() - INTERVAL '7 days'`,
+    ))
     .groupBy(stations.id, stations.name, sql`DATE_TRUNC('day', ${meterReadings.createdAt})`)
     .orderBy(sql`DATE_TRUNC('day', ${meterReadings.createdAt})`);
 
@@ -301,7 +594,17 @@ export async function getGlobalTrends() {
 }
 
 export async function getPdgNotifications() {
+  const companyId = await requirePdgCompanyId();
   try {
+    const currencyConfig = await getCompanyCurrencyConfig(companyId);
+    const [companyPreferences] = await db.select({
+      cashGapAlertThreshold: companySettings.cashGapAlertThreshold,
+    })
+      .from(companySettings)
+      .where(eq(companySettings.companyId, companyId))
+      .limit(1);
+    const cashGapThreshold = companyPreferences?.cashGapAlertThreshold || DEFAULT_CASH_GAP_ALERT_THRESHOLD;
+
     // 1. Alertes de stock (sous le seuil d'alerte)
     const lowStocks = await db.select({
       stationName: stations.name,
@@ -312,11 +615,15 @@ export async function getPdgNotifications() {
     })
     .from(tanks)
     .innerJoin(stations, eq(tanks.stationId, stations.id))
-    .where(sql`CAST(${tanks.currentStock} AS NUMERIC) < CAST(${tanks.alertThreshold} AS NUMERIC)`);
+    .where(and(
+      eq(stations.companyId, companyId),
+      sql`CAST(${tanks.currentStock} AS NUMERIC) < CAST(${tanks.alertThreshold} AS NUMERIC)`,
+    ));
 
     // 2. Anomalies critiques récentes
     const recentAnomalies = await db.query.anomalies.findMany({
       where: and(
+        eq(anomalies.companyId, companyId),
         eq(anomalies.status, "NEW"),
         sql`${anomalies.severity} IN ('HIGH', 'CRITICAL')`
       ),
@@ -337,7 +644,10 @@ export async function getPdgNotifications() {
     .from(cashReceipts)
     .innerJoin(shifts, eq(cashReceipts.shiftId, shifts.id))
     .innerJoin(stations, eq(shifts.stationId, stations.id))
-    .where(sql`ABS(CAST(${cashReceipts.gap} AS NUMERIC)) > 50000`)
+    .where(and(
+      eq(stations.companyId, companyId),
+      sql`ABS(CAST(${cashReceipts.gap} AS NUMERIC)) >= CAST(${cashGapThreshold} AS NUMERIC)`,
+    ))
     .orderBy(desc(cashReceipts.receivedAt))
     .limit(5);
 
@@ -362,7 +672,7 @@ export async function getPdgNotifications() {
         id: g.id,
         type: "CASH_GAP",
         title: "Écart de Caisse Important",
-        message: `${g.stationName}: Écart de ${parseFloat(g.gap).toLocaleString()} FCFA détecté.`,
+        message: `${g.stationName}: Écart de ${formatCompanyCurrency(g.gap, currencyConfig.currency, currencyConfig.rates)} détecté.`,
         severity: "HIGH",
         createdAt: g.receivedAt
       }))
@@ -376,15 +686,28 @@ export async function getPdgNotifications() {
 }
 
 export async function getReportsData() {
+  const companyId = await requirePdgCompanyId();
   try {
     const reports = await db.query.auditReports.findMany({
+      where: eq(auditReports.companyId, companyId),
       orderBy: [desc(auditReports.createdAt)],
       limit: 10
     });
 
     // Calcul de rentabilité globale (simplifié)
-    const totalSales = await db.select({ value: sql<string>`sum(amount)` }).from(meterReadings);
-    const totalExp = await db.select({ value: sql<string>`sum(amount)` }).from(expenses);
+    const totalSales = await db.select({
+      value: sql<string>`sum(${meterReadings.amount})`
+    })
+      .from(meterReadings)
+      .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
+      .innerJoin(stations, eq(shifts.stationId, stations.id))
+      .where(eq(stations.companyId, companyId));
+    const totalExp = await db.select({
+      value: sql<string>`sum(${expenses.amount})`
+    })
+      .from(expenses)
+      .innerJoin(stations, eq(expenses.stationId, stations.id))
+      .where(eq(stations.companyId, companyId));
 
     return {
       archivedReports: reports,
@@ -401,14 +724,18 @@ export async function getReportsData() {
 }
 
 export async function getPersonnelData() {
+  const companyId = await requirePdgCompanyId();
   try {
     const allUsers = await db.query.users.findMany({
+      where: eq(users.companyId, companyId),
       with: {
         station: true
       }
     });
 
-    const totalStationsRes = await db.select({ count: sql<number>`count(*)` }).from(stations);
+    const totalStationsRes = await db.select({ count: sql<number>`count(*)` })
+      .from(stations)
+      .where(eq(stations.companyId, companyId));
     const totalStations = Number(totalStationsRes[0]?.count || 0);
 
     const activeManagers = allUsers.filter(u => u.role === "GERANT" && u.status === "ACTIVE").length;
@@ -431,10 +758,14 @@ export async function getPersonnelData() {
 }
 
 export async function getStationDetailsForPdg(stationId: string) {
+  const companyId = await requirePdgCompanyId();
   try {
     // 1. Infos de base de la station
     const station = await db.query.stations.findFirst({
-      where: eq(stations.id, stationId),
+      where: and(
+        eq(stations.id, stationId),
+        eq(stations.companyId, companyId),
+      ),
     });
 
     if (!station) return null;
@@ -453,14 +784,21 @@ export async function getStationDetailsForPdg(stationId: string) {
       count: sql<number>`count(*)`
     })
     .from(anomalies)
-    .where(and(eq(anomalies.stationId, stationId), eq(anomalies.status, "NEW")));
+    .where(and(
+      eq(anomalies.companyId, companyId),
+      eq(anomalies.stationId, stationId),
+      eq(anomalies.status, "NEW"),
+    ));
 
     // 4. Effectif (Gérant et Pompistes)
     // On récupère ceux de la station + les gérants de la compagnie qui pourraient superviser
     const staff = await db.query.users.findMany({
-      where: or(
-        eq(users.stationId, stationId),
-        and(eq(users.companyId, station.companyId), eq(users.role, "GERANT"))
+      where: and(
+        eq(users.companyId, companyId),
+        or(
+          eq(users.stationId, stationId),
+          eq(users.role, "GERANT"),
+        ),
       ),
     });
 
@@ -505,7 +843,10 @@ export async function getStationDetailsForPdg(stationId: string) {
     });
 
     const recentStationAnomalies = await db.query.anomalies.findMany({
-      where: eq(anomalies.stationId, stationId),
+      where: and(
+        eq(anomalies.companyId, companyId),
+        eq(anomalies.stationId, stationId),
+      ),
       orderBy: [desc(anomalies.detectedAt)],
       limit: 5
     });

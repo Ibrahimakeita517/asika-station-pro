@@ -21,12 +21,20 @@ import { decideApproval } from "@/app/actions/pdg";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 interface ApprovalsClientProps {
   initialApprovals: any[];
+  expenseApprovalThreshold: string;
+  currency: string;
 }
 
-export default function ApprovalsClient({ initialApprovals }: ApprovalsClientProps) {
+export default function ApprovalsClient({
+  initialApprovals,
+  expenseApprovalThreshold,
+  currency,
+}: ApprovalsClientProps) {
   const [filter, setFilter] = useState("PENDING");
   const [searchTerm, setSearchTerm] = useState("");
   const router = useRouter();
@@ -46,6 +54,7 @@ export default function ApprovalsClient({ initialApprovals }: ApprovalsClientPro
       a.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
       a.station.name.toLowerCase().includes(searchTerm.toLowerCase())
     );
+  const formattedExpenseApprovalThreshold = Number(expenseApprovalThreshold).toLocaleString("fr-FR");
 
   return (
     <div className="space-y-6">
@@ -99,11 +108,11 @@ export default function ApprovalsClient({ initialApprovals }: ApprovalsClientPro
                <AlertCircle className="h-8 w-8 text-blue-200 mb-4" />
                <h3 className="font-black text-lg leading-tight">Politique d'Approbation</h3>
                <p className="text-sm text-blue-100 mt-2 font-medium">
-                 Toute dépense dépassant <span className="text-white font-bold">500.000 FCFA</span> nécessite votre validation directe.
+                 Toute dépense atteignant <span className="text-white font-bold">{formattedExpenseApprovalThreshold} {currency}</span> sera soumise à votre validation.
                </p>
-               <Button variant="link" className="text-white p-0 h-auto mt-4 text-xs font-black uppercase tracking-widest flex items-center gap-2">
+               <Link href="/pdg/settings#thresholds" className="mt-4 inline-flex items-center gap-2 text-xs font-black uppercase tracking-widest text-white hover:text-blue-100">
                  Modifier le seuil <ChevronRight className="h-3 w-3" />
-               </Button>
+               </Link>
             </CardContent>
           </Card>
         </div>
@@ -141,7 +150,9 @@ export default function ApprovalsClient({ initialApprovals }: ApprovalsClientPro
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
-                            <h3 className="text-lg font-black text-slate-900">{req.title}</h3>
+                            <h3 className="text-lg font-black text-slate-900">
+                              {req.type === "EXPENSE" ? `Dépense : ${req.title.replaceAll("_", " ")}` : req.title}
+                            </h3>
                             {req.amount && parseFloat(req.amount) > 1000000 && (
                               <span className="bg-rose-100 text-rose-600 text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-tighter">Urgent</span>
                             )}
@@ -153,7 +164,7 @@ export default function ApprovalsClient({ initialApprovals }: ApprovalsClientPro
                       </div>
                       <div className="text-right">
                         <p className="text-xl font-black text-slate-900">
-                          {req.amount ? `${parseFloat(req.amount).toLocaleString()} FCFA` : "N/A"}
+                          {req.amount ? <CurrencyAmount amount={req.amount} /> : "N/A"}
                         </p>
                         <p className="text-[10px] text-slate-400 font-bold uppercase mt-1 flex items-center justify-end gap-1">
                           <Clock className="h-3 w-3" />

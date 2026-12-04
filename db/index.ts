@@ -4,7 +4,10 @@ import * as schema from './schema';
 
 // Configuration pour supporter les transactions via WebSockets
 // Neon supporte nativement les WebSockets dans les environnements Edge/Serverless
-const databaseUrl = process.env.DATABASE_URL || "postgresql://neondb_owner:npg_gWPk8TmjpMF0@ep-snowy-term-zanugcqv-pooler.c-2.eu-west-2.aws.neon.tech/neondb?channel_binding=require&sslmode=require";
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+  throw new Error("DATABASE_URL must be configured.");
+}
 
 const pool = new Pool({ connectionString: databaseUrl });
 export const db = drizzle(pool, { schema });

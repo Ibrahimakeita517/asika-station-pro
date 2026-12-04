@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from "react";
 import { Search, Filter, Fuel, ArrowUpRight, Beaker } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CurrencyAmount, CurrencyCode } from "@/components/currency/TenantCurrencyProvider";
 
 interface Reading {
   id: string;
@@ -87,7 +88,7 @@ export default function MeterReadingsControl({ readings }: Props) {
               <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-[0.2em]">Pistolet / Type</th>
               <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-[0.2em] text-right">Index (Start → End)</th>
               <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-[0.2em] text-right">Débité (L)</th>
-              <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-[0.2em] text-right">Montant (F)</th>
+              <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-[0.2em] text-right">Montant (<CurrencyCode />)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
@@ -127,7 +128,7 @@ export default function MeterReadingsControl({ readings }: Props) {
                 <td className="px-6 py-5 text-right">
                    <div className="inline-flex items-center gap-2">
                       <span className="text-xs font-black text-orange-600">
-                        {Number(r.amount).toLocaleString()}
+                        <CurrencyAmount amount={r.amount || 0} />
                       </span>
                       <ArrowUpRight className="h-3 w-3 text-orange-300 group-hover:text-orange-500 transition-colors" />
                    </div>
@@ -148,7 +149,7 @@ export default function MeterReadingsControl({ readings }: Props) {
           <div className="h-8 w-px bg-white/10"></div>
           <div>
             <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1">Recette Totale</p>
-            <p className="text-sm font-black text-orange-500">{totalAmount.toLocaleString()} <span className="text-white/60 text-[10px]">F</span></p>
+            <p className="text-sm font-black text-orange-500"><CurrencyAmount amount={totalAmount} /></p>
           </div>
         </div>
         <div className="text-[9px] font-black text-white/40 uppercase tracking-[0.2em] hidden sm:block">

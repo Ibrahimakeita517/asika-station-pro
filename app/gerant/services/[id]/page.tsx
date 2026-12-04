@@ -1,7 +1,8 @@
 import { db } from "@/db";
 import { shifts, users, meterReadings, nozzles, pumps } from "@/db/schema";
-import { eq } from "drizzle-orm";
-import { notFound } from "next/navigation";
+import { eq, and } from "drizzle-orm";
+import { notFound, redirect } from "next/navigation";
+import { getSessionUser } from "@/lib/auth";
 import {
   ArrowLeft,
   Clock,
@@ -14,12 +15,19 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import CloseShiftForm from "@/components/pompiste/CloseShiftForm";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function ShiftDetailPage({ params }: { params: { id: string } }) {
+  const user = await getSessionUser();
+  if (!user || user.role !== "GERANT" || !user.companyId || !user.stationId) redirect("/login");
+
   const { id } = await params;
 
   const shift = await db.query.shifts.findFirst({
-    where: eq(shifts.id, id),
+    where: and(
+      eq(shifts.id, id),
+      eq(shifts.stationId, user.stationId),
+    ),
     with: {
       pompiste: true,
       meterReadings: {
@@ -184,7 +192,7 @@ export default async function ShiftDetailPage({ params }: { params: { id: string
                     <div className="h-10 w-[1px] bg-gray-200"></div>
                     <div className="text-right">
                       <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest">Prix appliqué</p>
-                      <p className="text-sm font-black text-brand-black">{Number(reading.fuelPrice).toLocaleString('fr-FR')} <span className="text-[10px]">FCFA</span></p>
+                      <p className="text-sm font-black text-brand-black"><CurrencyAmount amount={reading.fuelPrice} /></p>
                     </div>
                   </div>
                 </div>

@@ -4,8 +4,9 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ClipboardCheck, Calculator, AlertCircle, Loader2, CheckCircle2 } from "lucide-react";
 import { closeShift } from "@/app/actions/shift";
-import { cn, formatFCFA } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { calculateVente } from "@/lib/calculations";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 interface ReadingWithNozzle {
   id: string;
@@ -102,7 +103,7 @@ export default function CloseShiftForm({ shiftId, activeReadings }: Props) {
                       {reading.nozzle.fuelType}
                     </span>
                     <h3 className="text-xl font-black text-neutral-900 mt-1">Pistolet {reading.nozzle.fuelType}</h3>
-                    <p className="text-xs text-neutral-500 font-medium">Prix : {formatFCFA(reading.fuelPrice)}/L</p>
+                    <p className="text-xs text-neutral-500 font-medium">Prix : <CurrencyAmount amount={reading.fuelPrice} />/L</p>
                   </div>
                   <div className="bg-white px-5 py-3 rounded-2xl border border-neutral-200 text-right shadow-sm">
                     <p className="text-[10px] text-neutral-400 uppercase font-black tracking-widest mb-1">Index de départ</p>
@@ -133,7 +134,7 @@ export default function CloseShiftForm({ shiftId, activeReadings }: Props) {
                     </div>
                     <div className="flex justify-between items-center border-t border-white/10 pt-2">
                       <span className="text-[10px] font-black uppercase tracking-widest text-orange-500">Montant dû</span>
-                      <span className="text-2xl font-black text-orange-500">{formatFCFA(calc.amount)}</span>
+                      <span className="text-2xl font-black text-orange-500"><CurrencyAmount amount={calc.amount} /></span>
                     </div>
                   </div>
                 </div>
@@ -151,7 +152,7 @@ export default function CloseShiftForm({ shiftId, activeReadings }: Props) {
               </div>
               <h3 className="font-black text-xl">Total à remettre</h3>
             </div>
-            <span className="text-3xl font-black">{formatFCFA(totalAmount)}</span>
+            <span className="text-3xl font-black"><CurrencyAmount amount={totalAmount} /></span>
           </div>
           <p className="text-orange-100 text-[10px] font-bold uppercase tracking-wider opacity-80">
             * Ce montant est calculé automatiquement sur la base des index saisis.

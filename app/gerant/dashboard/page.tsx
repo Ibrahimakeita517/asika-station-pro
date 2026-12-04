@@ -1,4 +1,4 @@
-import { getSessionUser } from "@/lib/auth";
+import { getCurrentUser } from "@/app/actions/auth";
 import { redirect } from "next/navigation";
 import {
   TrendingUp,
@@ -13,6 +13,7 @@ import {
 import Link from "next/link";
 import { getManagerDashboardStats } from "@/app/actions/gerant";
 import AutoRefresh from "@/components/gerant/AutoRefresh";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,7 @@ export default async function ManagerDashboard({
 }: {
   searchParams: Promise<{ period?: string }>;
 }) {
-  const user = await getSessionUser();
+  const user = await getCurrentUser();
   const { period = "today" } = await searchParams;
 
   if (!user || user.role !== 'GERANT') {
@@ -42,7 +43,7 @@ export default async function ManagerDashboard({
   const commercialStats = [
     {
       label: `CA Théorique (${period === 'today' ? '24h' : period === 'week' ? '7j' : '30j'})`,
-      value: `${stats.commercial.theoretical.toLocaleString()} F`,
+      value: <CurrencyAmount amount={stats.commercial.theoretical} />,
       icon: TrendingUp,
       color: "text-brand-orange",
       bg: "bg-brand-orange/10",
@@ -50,7 +51,7 @@ export default async function ManagerDashboard({
     },
     {
       label: "Recettes Confirmées",
-      value: `${stats.commercial.received.toLocaleString()} F`,
+      value: <CurrencyAmount amount={stats.commercial.received} />,
       icon: Banknote,
       color: "text-emerald-600",
       bg: "bg-emerald-50",
@@ -58,7 +59,7 @@ export default async function ManagerDashboard({
     },
     {
       label: "Reste à Recevoir",
-      value: `${stats.commercial.pending.toLocaleString()} F`,
+      value: <CurrencyAmount amount={stats.commercial.pending} />,
       icon: Clock,
       color: "text-amber-600",
       bg: "bg-amber-50",

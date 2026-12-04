@@ -1,32 +1,49 @@
-"use client";
+import { and, eq } from "drizzle-orm";
+import { redirect } from "next/navigation";
+import { getSessionUser } from "@/lib/auth";
+import { db } from "@/db";
+import { companies, stations } from "@/db/schema";
+import ControllerLayoutClient from "@/components/layout/ControllerLayoutClient";
+import { TenantCurrencyProvider } from "@/components/currency/TenantCurrencyProvider";
+import { getCompanyCurrencyConfig } from "@/lib/company-currency";
 
-import { useState } from "react";
-import ControllerSidebar from "@/components/layout/ControllerSidebar";
-import Header from "@/components/layout/Header";
-
-export default function ControllerLayout({
+export default async function ControllerLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const user = await getSessionUser();
+  if (!user?.companyId) redirect("/login");
+
+  const company = await db.query.companies.findFirst({
+    where: eq(companies.id, user.companyId),
+    columns: { name: true },
+  });
+  if (!company) redirect("/login");
+
+  const station = user.stationId
+    ? await db.query.stations.findFirst({
+        where: and(
+          eq(stations.id, user.stationId),
+          eq(stations.companyId, user.companyId),
+        ),
+        columns: { name: true },
+      })
+    : null;
+  if (user.stationId && !station) redirect("/login");
+
+  const headerUser = {
+    name: user.name,
+    email: user.email,
+    stationId: user.stationId,
+    company: { name: company.name },
+    station: station ? { name: station.name } : null,
+  };
+  const currencyConfig = await getCompanyCurrencyConfig(user.companyId);
 
   return (
-    <div className="flex h-screen bg-brand-gray overflow-hidden">
-      {/* Sidebar Contrôleur */}
-      <ControllerSidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
-
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden md:pl-64">
-        {/* Header réutilisé */}
-        <Header onMenuClick={() => setIsSidebarOpen(true)} />
-
-        {/* Zone de contenu Contrôleur */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <div className="max-w-7xl mx-auto">
-            {children}
-          </div>
-        </main>
-      </div>
-    </div>
+    <TenantCurrencyProvider config={currencyConfig}>
+      <ControllerLayoutClient user={headerUser}>{children}</ControllerLayoutClient>
+    </TenantCurrencyProvider>
   );
 }

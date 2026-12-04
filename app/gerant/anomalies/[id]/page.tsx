@@ -17,12 +17,13 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { auth } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
+import { redirect } from "next/navigation";
 
 export default async function ManagerAnomalyDetailPage({ params }: { params: { id: string } }) {
-  const { data: sessionData } = await auth.getSession();
-  const userId = sessionData?.user?.id;
-  if (!userId) return null;
+  const user = await getSessionUser();
+  if (!user || user.role !== "GERANT" || !user.companyId || !user.stationId) redirect("/login");
+  const userId = user.id;
 
   const anomaly = await getAnomalyById(params.id);
 

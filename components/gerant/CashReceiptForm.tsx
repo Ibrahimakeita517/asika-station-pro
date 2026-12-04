@@ -5,6 +5,8 @@ import { Banknote, AlertCircle, CheckCircle2, Loader2, Save, CreditCard } from "
 import { recordCashReceipt, createPompisteDebt } from "@/app/actions/finance";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import { CurrencyAmount, CurrencyCode, useTenantCurrency } from "@/components/currency/TenantCurrencyProvider";
+import { formatCompanyCurrency } from "@/lib/currency-shared";
 
 interface CashReceiptFormProps {
   shift: any;
@@ -12,15 +14,19 @@ interface CashReceiptFormProps {
 }
 
 export default function CashReceiptForm({ shift, managerId }: CashReceiptFormProps) {
+  const currencyConfig = useTenantCurrency();
   const [amountReceived, setAmountReceived] = useState("");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const [receipt, setReceipt] = useState<any>(null);
   const router = useRouter();
 
-  const expected = Number(shift.totalAmountCalculated);
+  const expectedXof = Number(shift.totalAmountCalculated);
   const received = Number(amountReceived) || 0;
-  const gap = received - expected;
+  const rate = currencyConfig.rates[currencyConfig.currency];
+  const receivedXof = Math.round((received / rate) * 100) / 100;
+  const gapXof = receivedXof - expectedXof;
+  const gap = gapXof * rate;
 
   const handleSubmit = async () => {
     if (!amountReceived) {
@@ -34,7 +40,7 @@ export default function CashReceiptForm({ shift, managerId }: CashReceiptFormPro
         shift.id,
         managerId,
         received,
-        expected,
+        expectedXof,
         notes
       );
 
@@ -94,11 +100,11 @@ export default function CashReceiptForm({ shift, managerId }: CashReceiptFormPro
           <div className="grid grid-cols-2 gap-6">
             <div className="p-6 bg-neutral-50 rounded-[2rem] border border-neutral-100 text-center shadow-inner">
               <p className="text-[10px] font-black text-neutral-400 uppercase tracking-[0.2em] mb-2">Manquant</p>
-              <p className="text-2xl font-black text-red-600">{Math.abs(gap).toLocaleString()} F</p>
+              <p className="text-2xl font-black text-red-600">{formatCompanyCurrency(Math.abs(gapXof), currencyConfig.currency, currencyConfig.rates)}</p>
             </div>
             <div className="p-6 bg-neutral-50 rounded-[2rem] border border-neutral-100 text-center shadow-inner">
               <p className="text-[10px] font-black text-neutral-400 uppercase tracking-[0.2em] mb-2">Reçu</p>
-              <p className="text-2xl font-black text-neutral-900">{received.toLocaleString()} F</p>
+              <p className="text-2xl font-black text-neutral-900">{formatCompanyCurrency(receivedXof, currencyConfig.currency, currencyConfig.rates)}</p>
             </div>
           </div>
 
@@ -141,13 +147,13 @@ export default function CashReceiptForm({ shift, managerId }: CashReceiptFormPro
         <div className="flex justify-between items-end">
             <div>
                 <p className="text-[10px] font-black text-neutral-400 uppercase tracking-[0.2em] mb-2">Montant Attendu</p>
-                <p className="text-5xl font-black text-neutral-900 tracking-tighter">{expected.toLocaleString()} <span className="text-sm font-black text-neutral-400 ml-1">FCFA</span></p>
+                <p className="text-5xl font-black text-neutral-900 tracking-tighter"><CurrencyAmount amount={expectedXof} /></p>
             </div>
             {received > 0 && (
                 <div className={`text-right animate-in fade-in slide-in-from-right-4`}>
                     <p className="text-[10px] font-black text-neutral-400 uppercase tracking-[0.2em] mb-2">Écart</p>
                     <p className={`text-2xl font-black ${gap === 0 ? 'text-green-600' : gap < 0 ? 'text-red-500' : 'text-orange-500'}`}>
-                        {gap > 0 ? '+' : ''}{gap.toLocaleString()} F
+                        {gap > 0 ? '+' : ''}{formatCompanyCurrency(gapXof, currencyConfig.currency, currencyConfig.rates)}
                     </p>
                 </div>
             )}
@@ -163,7 +169,7 @@ export default function CashReceiptForm({ shift, managerId }: CashReceiptFormPro
               placeholder="0.00"
               className="w-full pl-8 pr-20 py-7 bg-neutral-50 border-2 border-neutral-100 rounded-[2.5rem] focus:bg-white focus:border-orange-500 transition-all font-mono font-black text-4xl text-neutral-900 outline-none shadow-inner"
             />
-            <span className="absolute right-8 top-[68%] -translate-y-1/2 font-black text-neutral-300 text-sm uppercase">FCFA</span>
+            <CurrencyCode className="absolute right-8 top-[68%] -translate-y-1/2 font-black text-neutral-300 text-sm uppercase" />
           </div>
 
           <div className="relative">

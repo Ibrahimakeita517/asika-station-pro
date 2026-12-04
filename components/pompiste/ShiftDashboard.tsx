@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Fuel, Droplets, Zap, Clock, LogOut, Calculator, Save } from "lucide-react";
-import { formatFCFA } from "@/lib/utils";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 import { initiateHandover, updateReadings } from "@/app/actions/shift";
 import { useRouter } from "next/navigation";
 
@@ -16,19 +16,19 @@ export default function ShiftDashboard({ shift, user }: Props) {
   const [endIndexes, setEndIndexes] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Initialisation des index de fin avec les valeurs déjà enregistrées (si elles existent)
-  useState(() => {
+  useEffect(() => {
     const initial: Record<string, string> = {};
     shift.meterReadings.forEach((mr: any) => {
       if (mr.endIndex) initial[mr.nozzleId] = mr.endIndex;
     });
     setEndIndexes(initial);
-  });
+  }, [shift.id, shift.meterReadings]);
 
   // Calcul du montant et des litres en temps réel
   const calculations = shift.meterReadings.map((mr: any) => {
     const start = parseFloat(mr.startIndex);
-    const end = parseFloat(endIndexes[mr.nozzleId] || mr.endIndex || mr.startIndex);
+    const endValue = endIndexes[mr.nozzleId] ?? mr.endIndex ?? mr.startIndex;
+    const end = parseFloat(endValue || mr.startIndex);
     const price = parseFloat(mr.fuelPrice);
     const liters = Math.max(0, end - start);
     const amount = liters * price;
@@ -37,33 +37,61 @@ export default function ShiftDashboard({ shift, user }: Props) {
 
   const totalAmount = calculations.reduce((acc: number, curr: any) => acc + curr.amount, 0);
 
+  const getSubmittedReadings = (): Array<{ nozzleId: string; endIndex: string; startIndex: string }> =>
+    shift.meterReadings.map((reading: any) => ({
+    nozzleId: reading.nozzleId,
+    endIndex: endIndexes[reading.nozzleId] ?? reading.endIndex ?? "",
+    startIndex: reading.startIndex,
+  }));
+
+  const validateEndIndexes = (readings: ReturnType<typeof getSubmittedReadings>) => {
+    if (readings.some((reading) => !reading.endIndex.trim())) {
+      alert("Saisissez l'index final de chaque pistolet avant d'enregistrer.");
+      return false;
+    }
+    if (readings.some((reading) =>
+      !Number.isFinite(Number(reading.endIndex)) ||
+      Number(reading.endIndex) < Number(reading.startIndex)
+    )) {
+      alert("Un index final doit être valide et supérieur ou égal à l'index de départ.");
+      return false;
+    }
+    return true;
+  };
+
   const handleUpdate = async () => {
+    const submittedReadings = getSubmittedReadings();
+    if (!validateEndIndexes(submittedReadings)) return;
+
     setIsSubmitting(true);
-    const readings = Object.entries(endIndexes).map(([nozzleId, end]) => ({
-      nozzleId,
-      endIndex: end
-    }));
-    await updateReadings(shift.id, readings);
-    setIsSubmitting(false);
-    alert("Ventes mises à jour !");
+    try {
+      const result = await updateReadings(shift.id, submittedReadings);
+      if (!result.success) {
+        alert(result.error || "Erreur lors de la mise à jour des ventes.");
+        return;
+      }
+      router.refresh();
+      alert("Ventes mises à jour !");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleFinalClose = async () => {
+    const submittedReadings = getSubmittedReadings();
+    if (!validateEndIndexes(submittedReadings)) return;
     if (!confirm("CONFIRMATION FINALE : Vos index de fin seront transmis au collègue suivant dans sa page 'Passations'. Voulez-vous clôturer ?")) return;
 
     setIsSubmitting(true);
-    const readings = Object.entries(endIndexes).map(([nozzleId, end]) => ({
-      nozzleId,
-      endIndex: end
-    }));
-
-    // Utilisation de initiateHandover pour transmettre les index au suivant
-    const res = await initiateHandover(shift.id, readings, "Fin de service normal");
-
-    if (res.success) {
-      router.refresh();
-    } else {
-      alert(res.error || "Une erreur est survenue lors de la passation.");
+    try {
+      const readings = submittedReadings.map(({ nozzleId, endIndex }) => ({ nozzleId, endIndex }));
+      const res = await initiateHandover(shift.id, readings, "Fin de service normal");
+      if (res.success) {
+        router.refresh();
+      } else {
+        alert(res.error || "Une erreur est survenue lors de la passation.");
+      }
+    } finally {
       setIsSubmitting(false);
     }
   };
@@ -124,7 +152,7 @@ export default function ShiftDashboard({ shift, user }: Props) {
                         </div>
                         <div className="text-right">
                             <p className="text-[9px] font-black text-neutral-400 uppercase">Montant</p>
-                            <p className="text-sm font-black text-orange-600">{formatFCFA(calc?.amount || 0)}</p>
+                            <p className="text-sm font-black text-orange-600"><CurrencyAmount amount={calc?.amount || 0} /></p>
                         </div>
                     </div>
                   </div>
@@ -138,7 +166,10 @@ export default function ShiftDashboard({ shift, user }: Props) {
             <div className="relative z-10">
                 <p className="text-orange-100 text-[10px] font-black uppercase tracking-[0.2em] mb-2">Total à verser au gérant</p>
                 <p className="text-4xl font-black tracking-tighter">
-                {formatFCFA(totalAmount)}
+                <CurrencyAmount amount={totalAmount} />
+                </p>
+                <p className="mt-2 text-[10px] font-bold text-orange-100">
+                  Ce total concerne le service actif; l’historique clôturé est affiché séparément.
                 </p>
             </div>
             <Calculator className="absolute right-[-10px] bottom-[-10px] h-24 w-24 text-white/10 rotate-12 group-hover:rotate-0 transition-transform duration-500" />
@@ -154,7 +185,7 @@ export default function ShiftDashboard({ shift, user }: Props) {
             </button>
             <button
                 onClick={handleFinalClose}
-                disabled={isSubmitting || totalAmount <= 0}
+                disabled={isSubmitting || shift.meterReadings.length === 0}
                 className="py-4 bg-[#171717] hover:bg-black text-white rounded-2xl font-black text-xs uppercase tracking-widest transition-all shadow-lg shadow-neutral-200 flex items-center justify-center gap-2"
             >
                 <LogOut className="h-4 w-4" /> Confirmer & Partir

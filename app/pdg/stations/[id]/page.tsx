@@ -18,6 +18,7 @@ import { getSessionUser } from "@/lib/auth";
 import { redirect, notFound } from "next/navigation";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -92,7 +93,7 @@ export default async function PdgStationDetailsPage({ params }: { params: Promis
                 <div className="bg-emerald-50 text-emerald-600 text-[10px] font-black px-2 py-1 rounded-full">+0%</div>
              </div>
              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-4">Chiffre d'Affaires</p>
-             <p className="text-2xl font-black text-slate-900 mt-1">{stats.totalCA.toLocaleString()} FCFA</p>
+             <p className="text-2xl font-black text-slate-900 mt-1"><CurrencyAmount amount={stats.totalCA} /></p>
            </CardContent>
         </Card>
 

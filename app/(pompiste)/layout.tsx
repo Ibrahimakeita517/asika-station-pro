@@ -3,6 +3,11 @@ import { getCurrentUser } from "@/app/actions/auth";
 import { getPendingHandovers } from "@/app/actions/shift";
 import { redirect } from "next/navigation";
 import Image from "next/image";
+import { db } from "@/db";
+import { stations } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
+import { TenantCurrencyProvider } from "@/components/currency/TenantCurrencyProvider";
+import { getCompanyCurrencyConfig } from "@/lib/company-currency";
 
 export default async function PompisteLayout({
   children,
@@ -11,14 +16,25 @@ export default async function PompisteLayout({
 }) {
   const user = await getCurrentUser();
 
-  if (!user || user.role !== "POMPISTE") {
+  if (!user || user.role !== "POMPISTE" || !user.companyId || !user.stationId) {
     redirect("/login");
   }
 
-  const pendingHandovers = user.stationId ? await getPendingHandovers(user.stationId) : [];
+  const station = await db.query.stations.findFirst({
+    where: and(
+      eq(stations.id, user.stationId),
+      eq(stations.companyId, user.companyId),
+    ),
+    columns: { id: true },
+  });
+  if (!station) redirect("/login");
+
+  const pendingHandovers = await getPendingHandovers(user.stationId);
   const hasPending = pendingHandovers.length > 0;
+  const currencyConfig = await getCompanyCurrencyConfig(user.companyId);
 
   return (
+    <TenantCurrencyProvider config={currencyConfig}>
     <div className="flex h-screen bg-brand-gray overflow-hidden font-sans">
       {/* AUCUNE SIDEBAR ICI - LOOK APP MOBILE UNIQUEMENT */}
 
@@ -52,5 +68,6 @@ export default async function PompisteLayout({
         <BottomNav hasPending={hasPending} />
       </div>
     </div>
+    </TenantCurrencyProvider>
   );
 }

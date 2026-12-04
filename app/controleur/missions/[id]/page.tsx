@@ -1,4 +1,4 @@
-import { getMissionById } from "@/app/actions/audit";
+import { getMissionById, updateMissionChecklist } from "@/app/actions/audit";
 import { notFound } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -8,8 +8,6 @@ import {
   MapPin,
   Calendar,
   CheckCircle2,
-  AlertTriangle,
-  Camera,
   Save,
   ArrowLeft
 } from "lucide-react";
@@ -18,17 +16,41 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 
 interface MissionPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
+}
+
+function getSavedProgress(notes: string | null) {
+  if (!notes) return { checkedItems: [] as string[], observations: "" };
+
+  try {
+    const parsed: unknown = JSON.parse(notes);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const progress = parsed as { checkedItems?: unknown; observations?: unknown };
+      return {
+        checkedItems: Array.isArray(progress.checkedItems)
+          ? progress.checkedItems.filter((item): item is string => typeof item === "string")
+          : [],
+        observations: typeof progress.observations === "string" ? progress.observations : notes,
+      };
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+
+  return { checkedItems: [] as string[], observations: notes };
 }
 
 export default async function MissionExecutionPage({ params }: MissionPageProps) {
-  const mission = await getMissionById(params.id);
+  const { id } = await params;
+  const mission = await getMissionById(id);
 
   if (!mission) {
     notFound();
   }
+  const savedProgress = getSavedProgress(mission.notes);
+  const isCompleted = mission.status === "COMPLETED";
 
   // Structure par défaut de la checklist si non présente
   const checklistSections = [
@@ -87,7 +109,12 @@ export default async function MissionExecutionPage({ params }: MissionPageProps)
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="md:col-span-2 space-y-6">
+        <form action={updateMissionChecklist.bind(null, mission.id)} className="md:col-span-2 space-y-6">
+          {isCompleted && (
+            <div className="rounded-2xl bg-emerald-50 p-4 text-sm font-bold text-emerald-800">
+              Mission terminée — cette fiche est maintenant en lecture seule.
+            </div>
+          )}
           {checklistSections.map((section, sIdx) => (
             <Card key={sIdx} className="border-none shadow-sm rounded-[2rem] overflow-hidden">
               <CardHeader className="bg-slate-50/50 border-b border-slate-100">
@@ -105,19 +132,15 @@ export default async function MissionExecutionPage({ params }: MissionPageProps)
                       <div className="mt-1">
                         <input
                           type="checkbox"
+                          name="checkedItems"
+                          value={`${sIdx}-${iIdx}`}
+                          defaultChecked={savedProgress.checkedItems.includes(`${sIdx}-${iIdx}`)}
+                          disabled={isCompleted}
                           className="h-5 w-5 rounded-md border-slate-300 text-brand-orange focus:ring-brand-orange cursor-pointer"
                         />
                       </div>
                       <div className="flex-1">
                         <p className="text-sm font-bold text-slate-700 leading-relaxed">{item}</p>
-                        <div className="mt-2 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Button variant="ghost" size="sm" className="h-7 text-[10px] font-bold uppercase text-slate-400 hover:text-brand-orange">
-                                <Camera className="mr-1 h-3 w-3" /> Photo
-                            </Button>
-                            <Button variant="ghost" size="sm" className="h-7 text-[10px] font-bold uppercase text-slate-400 hover:text-red-500">
-                                <AlertTriangle className="mr-1 h-3 w-3" /> Anomalie
-                            </Button>
-                        </div>
                       </div>
                     </div>
                   ))}
@@ -132,21 +155,26 @@ export default async function MissionExecutionPage({ params }: MissionPageProps)
             </CardHeader>
             <CardContent>
                 <textarea
+                    name="observations"
+                    defaultValue={savedProgress.observations}
+                    readOnly={isCompleted}
                     className="w-full min-h-[150px] rounded-2xl border-slate-100 bg-slate-50 p-4 text-sm focus:bg-white focus:ring-2 focus:ring-brand-orange/20 transition-all outline-none"
                     placeholder="Saisissez vos observations globales sur cette mission..."
                 ></textarea>
             </CardContent>
           </Card>
 
-          <div className="flex justify-end gap-4 pb-10">
-            <Button variant="outline" className="rounded-xl font-bold border-slate-200">
-                <Save className="mr-2 h-4 w-4" /> Enregistrer Brouillon
-            </Button>
-            <Button className="bg-brand-orange hover:bg-orange-600 text-white font-bold rounded-xl px-8 shadow-lg shadow-brand-orange/20">
-                <CheckCircle2 className="mr-2 h-4 w-4" /> Terminer la Mission
-            </Button>
-          </div>
-        </div>
+          {!isCompleted && (
+            <div className="flex justify-end gap-4 pb-10">
+              <Button type="submit" name="intent" value="save" variant="outline" className="rounded-xl font-bold border-slate-200">
+                  <Save className="mr-2 h-4 w-4" /> Enregistrer Brouillon
+              </Button>
+              <Button type="submit" name="intent" value="complete" className="bg-brand-orange hover:bg-orange-600 text-white font-bold rounded-xl px-8 shadow-lg shadow-brand-orange/20">
+                  <CheckCircle2 className="mr-2 h-4 w-4" /> Terminer la Mission
+              </Button>
+            </div>
+          )}
+        </form>
 
         <div className="space-y-6">
            <Card className="border-none shadow-sm rounded-[2rem] bg-brand-black text-white">

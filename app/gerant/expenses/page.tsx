@@ -1,7 +1,8 @@
 import { db } from "@/db";
-import { expenses, users } from "@/db/schema";
+import { expenses } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { getCurrentUser } from "@/app/actions/auth";
+import { redirect } from "next/navigation";
 import {
   Wallet,
   Plus,
@@ -16,20 +17,12 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import AddExpenseButton from "@/components/gerant/AddExpenseButton";
+import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
 
 export default async function ExpensesPage() {
-  const cookieStore = await cookies();
-  const userId = cookieStore.get("user_id")?.value;
-
-  if (!userId) return null;
-
-  const user = await db.query.users.findFirst({
-    where: (users, { eq }) => eq(users.id, userId),
-  });
-
-  const stationId = user?.stationId;
-
-  if (!stationId) return <div className="p-8 text-slate-500 italic">Station non trouvée.</div>;
+  const user = await getCurrentUser();
+  if (!user || user.role !== "GERANT" || !user.companyId || !user.stationId) redirect("/login");
+  const stationId = user.stationId;
 
   const recentExpenses = await db.query.expenses.findMany({
     where: eq(expenses.stationId, stationId),
@@ -54,10 +47,10 @@ export default async function ExpensesPage() {
         <div className="flex items-center gap-4 bg-white p-2 rounded-2xl border border-slate-200 shadow-sm">
           <div className="px-4 py-2">
             <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest mb-0.5">Total du mois</p>
-            <p className="text-xl font-black text-slate-900">{totalMonth.toLocaleString()} <span className="text-xs font-bold text-slate-400">FCFA</span></p>
+            <p className="text-xl font-black text-slate-900"><CurrencyAmount amount={totalMonth} /></p>
           </div>
           <div className="h-10 w-px bg-slate-100"></div>
-          <AddExpenseButton stationId={stationId} userId={userId} />
+          <AddExpenseButton stationId={stationId} userId={user.id} />
         </div>
       </div>
 
@@ -128,7 +121,7 @@ export default async function ExpensesPage() {
                     </div>
                   </td>
                   <td className="px-6 py-4 text-right">
-                    <p className="text-sm font-black text-slate-900">{Number(expense.amount).toLocaleString()} FCFA</p>
+                    <p className="text-sm font-black text-slate-900"><CurrencyAmount amount={expense.amount} /></p>
                   </td>
                   <td className="px-6 py-4">
                     <button className="p-2 text-slate-400 hover:text-slate-600 hover:bg-white rounded-lg transition-all">
@@ -172,7 +165,7 @@ export default async function ExpensesPage() {
            <ArrowUpRight className="h-8 w-8 mb-4 text-orange-500" />
            <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 mb-2">Plus grosse dépense</h3>
            <p className="text-2xl font-black text-slate-900">
-             {recentExpenses.length > 0 ? Math.max(...recentExpenses.map(e => Number(e.amount))).toLocaleString() : 0} <span className="text-xs">FCFA</span>
+             <CurrencyAmount amount={recentExpenses.length > 0 ? Math.max(...recentExpenses.map(e => Number(e.amount))) : 0} />
            </p>
            <p className="text-xs text-slate-500 mt-1">Sur les 15 dernières entrées.</p>
         </div>

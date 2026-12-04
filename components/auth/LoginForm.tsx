@@ -38,7 +38,7 @@ export default function LoginForm() {
 
       <form action={formAction} className="space-y-5">
         <div className="space-y-1.5">
-          <label className="text-xs font-black text-white/40 uppercase tracking-widest ml-1">Adresse E-mail</label>
+          <label className="text-xs font-black text-white/40 uppercase tracking-widest ml-1">Téléphone ou adresse e-mail</label>
           <div className="relative">
             <Mail className="absolute left-4 top-4 h-5 w-5 text-white/20" />
             <input
@@ -46,7 +46,7 @@ export default function LoginForm() {
               type="text"
               required
               className="w-full pl-12 pr-4 py-4 bg-white/5 border border-white/10 rounded-2xl outline-none focus:ring-2 focus:ring-brand-orange focus:bg-white/10 transition-all text-white font-medium placeholder:text-white/20"
-              placeholder="votre identifiant ou email"
+              placeholder="Téléphone ou adresse e-mail"
             />
           </div>
         </div>

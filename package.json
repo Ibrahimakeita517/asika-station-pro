@@ -6,6 +6,13 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test:security": "node --test lib/session.test.mjs lib/tenant-policy.test.mjs lib/subscription-policy.test.mjs",
+    "test:tenant-integration": "node --test lib/tenant-db.integration.test.mjs",
+    "test:backup": "node --test lib/backup-safety.test.mjs lib/backup-pg-env.test.mjs lib/backup-encryption.test.mjs",
+    "backup:init": "node scripts/init-backup-db.mjs",
+    "backup:run": "node scripts/backup-db.mjs",
+    "backup:restore": "node scripts/restore-db.mjs",
+    "backup:register-task": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/register-backup-task.ps1",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio"
   },

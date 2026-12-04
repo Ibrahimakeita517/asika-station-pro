@@ -1,23 +1,21 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, type FormEvent } from "react";
 import {
   Droplets,
-  AlertTriangle,
   History,
-  ArrowDown,
-  ArrowUp,
   PlusCircle,
   Search,
   Filter,
-  CheckCircle2,
-  ShieldAlert
+  ShieldAlert,
+  X
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
-import { createAnomaly } from "@/app/actions/audit";
+import { createAnomaly, recordTankInventory } from "@/app/actions/audit";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 
 interface Tank {
   id: string;
@@ -28,6 +26,7 @@ interface Tank {
   alertThreshold: string;
   lastInventoryDate: Date | null;
   stationId: string;
+  station?: { name: string };
 }
 
 interface AuditHistory {
@@ -49,6 +48,35 @@ interface Props {
 
 export default function StockAuditControl({ tanks, history, userId }: Props) {
   const [search, setSearch] = useState("");
+  const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [selectedTankId, setSelectedTankId] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const router = useRouter();
+  const selectedTank = tanks.find((tank) => tank.id === selectedTankId);
+
+  const handleInventorySubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setIsSubmitting(true);
+
+    try {
+      const result = await recordTankInventory(new FormData(form));
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+
+      toast.success("Inventaire enregistré et stock mis à jour.");
+      setInventoryOpen(false);
+      setSelectedTankId("");
+      router.refresh();
+    } catch (error) {
+      console.error("Erreur enregistrement inventaire:", error);
+      toast.error(error instanceof Error ? error.message : "Échec de l'enregistrement de l'inventaire.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const handleReportAnomaly = async (tank: Tank, gap: number) => {
     const description = `Écart de stock détecté sur la cuve ${tank.name}. Écart estimé: ${gap} L.`;
@@ -175,7 +203,12 @@ export default function StockAuditControl({ tanks, history, userId }: Props) {
             </h2>
             <p className="text-xs text-slate-500 font-medium mt-1">Historique des relevés physiques vs théoriques</p>
           </div>
-          <button className="flex items-center gap-2 bg-slate-900 text-white px-4 py-2 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-800 transition-all">
+          <button
+            type="button"
+            onClick={() => setInventoryOpen(true)}
+            disabled={tanks.length === 0}
+            className="flex items-center gap-2 bg-slate-900 text-white px-4 py-2 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-800 transition-all disabled:cursor-not-allowed disabled:opacity-50"
+          >
             <PlusCircle className="h-4 w-4" />
             Nouvel Inventaire
           </button>
@@ -268,6 +301,101 @@ export default function StockAuditControl({ tanks, history, userId }: Props) {
           </div>
         </div>
       </div>
+
+      {inventoryOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="inventory-title"
+            className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl"
+          >
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="inventory-title" className="text-xl font-black text-slate-900">Nouvel inventaire physique</h2>
+                <p className="mt-1 text-sm text-slate-500">Le relevé mettra à jour le stock et sera ajouté à l’historique.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInventoryOpen(false)}
+                aria-label="Fermer"
+                className="rounded-xl p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleInventorySubmit} className="space-y-4">
+              <div className="space-y-2">
+                <label htmlFor="inventory-tank" className="text-sm font-bold text-slate-700">Cuve</label>
+                <select
+                  id="inventory-tank"
+                  name="tankId"
+                  required
+                  value={selectedTankId}
+                  onChange={(event) => setSelectedTankId(event.target.value)}
+                  className="h-12 w-full rounded-2xl border border-slate-200 bg-white px-4 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                >
+                  <option value="" disabled>Choisir une cuve</option>
+                  {tanks.map((tank) => (
+                    <option key={tank.id} value={tank.id}>
+                      {tank.name} — {tank.fuelType} ({tank.station?.name || "Station"})
+                    </option>
+                  ))}
+                </select>
+                {selectedTank && (
+                  <p className="text-xs text-slate-500">
+                    Stock système : {Number(selectedTank.currentStock).toLocaleString()} L · Capacité : {Number(selectedTank.capacity).toLocaleString()} L
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label htmlFor="inventory-stock" className="text-sm font-bold text-slate-700">Volume physiquement relevé (L)</label>
+                <input
+                  id="inventory-stock"
+                  name="currentStock"
+                  type="number"
+                  min="0"
+                  max={selectedTank?.capacity}
+                  step="0.01"
+                  required
+                  className="h-12 w-full rounded-2xl border border-slate-200 px-4 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label htmlFor="inventory-reason" className="text-sm font-bold text-slate-700">Observation (facultatif)</label>
+                <textarea
+                  id="inventory-reason"
+                  name="reason"
+                  maxLength={1000}
+                  rows={3}
+                  className="w-full rounded-2xl border border-slate-200 p-4 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                  placeholder="Notez la méthode de jaugeage ou un écart constaté..."
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setInventoryOpen(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="rounded-xl bg-slate-900 px-5 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {isSubmitting ? "Enregistrement..." : "Enregistrer"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
