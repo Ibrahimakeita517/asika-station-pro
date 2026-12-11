@@ -21,6 +21,11 @@ export default async function ControllerLayout({
   });
   if (!company) redirect("/login");
 
+  // Redirection si l'abonnement est expiré
+  if (user.subscriptionExpired) {
+    redirect(`/expired?company=${encodeURIComponent(company.name || "")}`);
+  }
+
   const station = user.stationId
     ? await db.query.stations.findFirst({
         where: and(

@@ -5,6 +5,7 @@ import { useState, useEffect } from "react";
 import { getPdgNotifications } from "@/app/actions/pdg";
 import { formatDistanceToNow } from "date-fns";
 import { fr } from "date-fns/locale";
+import { PushSubscriptionManager } from "../push/PushSubscriptionManager";
 
 export default function NotificationPopover() {
   const [isOpen, setIsOpen] = useState(false);
@@ -42,7 +43,10 @@ export default function NotificationPopover() {
           <div className="fixed inset-0 z-10" onClick={() => setIsOpen(false)}></div>
           <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden z-20 animate-in fade-in zoom-in-95 duration-100">
             <div className="px-4 py-4 border-b border-slate-50 flex justify-between items-center bg-slate-50/50">
-              <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">Alertes Critiques</h3>
+              <div className="flex flex-col gap-1">
+                <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">Alertes Critiques</h3>
+                <PushSubscriptionManager />
+              </div>
               <span className="text-[10px] bg-blue-600 text-white px-2 py-0.5 rounded-full font-black">
                 {unreadCount} NOUVELLES
               </span>

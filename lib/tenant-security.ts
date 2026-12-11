@@ -28,11 +28,16 @@ export async function requireTenantUser(
 ): Promise<TenantUser> {
   const user = await getTenantUser(allowedRoles);
   if (!user) throw new Error(message);
+
+  if (user.subscriptionExpired) {
+    throw new Error("Votre abonnement a expiré. Veuillez contacter le support au 83221696 pour le renouveler.");
+  }
+
   return user;
 }
 
 export async function requirePlatformAdmin() {
-  const user = await getSessionUser();
+  const user = await getSessionUser({ checkSubscription: false });
   if (!user || (user.role !== "ADMIN" && user.role !== "SUPERADMIN")) {
     throw new Error("Accès réservé aux administrateurs de la plateforme.");
   }

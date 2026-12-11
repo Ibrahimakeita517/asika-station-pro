@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS backup_runs (
   sha256 text,
   encryption_nonce bytea,
   encryption_tag bytea,
+  encryption_key_id text,
   source_project text,
   failure_reason text
 );

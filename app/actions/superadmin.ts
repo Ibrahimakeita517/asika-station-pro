@@ -153,6 +153,97 @@ export async function getPlatformHealth() {
   };
 }
 
+export async function getCompanyById(id: string) {
+  await requirePlatformAdmin();
+  if (!isValidCompanyId(id)) throw new Error("ID invalide");
+
+  const company = await db.query.companies.findFirst({
+    where: eq(companies.id, id),
+    with: {
+      subscriptions: {
+        with: { plan: true },
+        orderBy: [desc(subscriptions.createdAt)],
+      },
+      stations: true,
+      users: true
+    }
+  });
+
+  if (!company) throw new Error("Entreprise introuvable");
+
+  const currentSubscription = company.subscriptions[0] || null;
+
+  return {
+    ...company,
+    currentSubscription
+  };
+}
+
+export async function getCompanyPaymentHistory(companyId: string) {
+  await requirePlatformAdmin();
+  if (!isValidCompanyId(companyId)) throw new Error("ID invalide");
+
+  const payments = await db.query.subscriptionPayments.findMany({
+    where: eq(subscriptionPayments.companyId, companyId),
+    orderBy: [desc(subscriptionPayments.paymentDate)],
+    limit: 24
+  });
+
+  // Calculate monthly stats for the chart
+  const monthlyStats = await db.select({
+    month: sql<string>`TO_CHAR(${subscriptionPayments.paymentDate}, 'MM/YY')`,
+    total: sum(subscriptionPayments.amount),
+    count: count(subscriptionPayments.id)
+  })
+  .from(subscriptionPayments)
+  .where(and(
+    eq(subscriptionPayments.companyId, companyId),
+    eq(subscriptionPayments.status, "CONFIRMED")
+  ))
+  .groupBy(sql`TO_CHAR(${subscriptionPayments.paymentDate}, 'MM/YY')`)
+  .orderBy(sql`MIN(${subscriptionPayments.paymentDate})`);
+
+  return {
+    payments,
+    chartData: monthlyStats.map(s => ({
+      month: s.month,
+      amount: Number(s.total || 0),
+      count: Number(s.count || 0)
+    }))
+  };
+}
+
+export async function setCompanyTrial(companyId: string, days: number) {
+  await requirePlatformAdmin();
+  if (days <= 0) throw new Error("Le nombre de jours doit être supérieur à 0");
+
+  const endDate = new Date();
+  endDate.setDate(endDate.getDate() + days);
+
+  // On cherche un plan "BASIC" ou le premier disponible pour l'essai
+  const plans = await db.select().from(subscriptionPlans).limit(1);
+  if (plans.length === 0) throw new Error("Aucun plan disponible pour créer l'essai");
+
+  await db.transaction(async (tx) => {
+    await tx.update(companies).set({ status: "TRIAL" }).where(eq(companies.id, companyId));
+
+    // Annuler les anciens abonnements
+    await tx.update(subscriptions).set({ status: "CANCELLED" }).where(eq(subscriptions.companyId, companyId));
+
+    await tx.insert(subscriptions).values({
+      companyId,
+      planId: plans[0].id,
+      startDate: new Date(),
+      endDate: endDate,
+      status: "ACTIVE",
+      billingIntervalMonths: 0 // Spécial pour essai
+    });
+  });
+
+  revalidatePath("/superadmin/companies");
+  return { success: true };
+}
+
 export async function getCompaniesList() {
   await requirePlatformAdmin();
   const data = await db.query.companies.findMany({
@@ -634,126 +725,138 @@ export async function manageCompanySubscription(data: {
   expiresOn: string;
   billingIntervalMonths: number;
 }) {
-  const admin = await requirePlatformAdmin();
+  try {
+    const admin = await requirePlatformAdmin();
 
-  if (!data || typeof data !== "object") {
-    throw new Error("Les informations d'abonnement sont invalides.");
-  }
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.companyId)) {
-    throw new Error("Identifiant d'entreprise invalide.");
-  }
-  validateSubscriptionPlanId(data.planId);
-  if (![1, 5, 12].includes(data.billingIntervalMonths)) {
-    throw new Error("La fréquence de facturation sélectionnée est invalide.");
-  }
-  if (typeof data.expiresOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(data.expiresOn)) {
-    throw new Error("La date d'expiration est invalide.");
-  }
-
-  const endDate = new Date(`${data.expiresOn}T23:59:59.999Z`);
-  if (
-    Number.isNaN(endDate.getTime()) ||
-    endDate.toISOString().slice(0, 10) !== data.expiresOn ||
-    endDate.getTime() <= Date.now()
-  ) {
-    throw new Error("La date d'expiration doit être aujourd'hui ou une date future valide.");
-  }
-
-  const result = await db.transaction(async (tx) => {
-    const [company] = await tx.select({
-      id: companies.id,
-      status: companies.status,
-    })
-      .from(companies)
-      .where(eq(companies.id, data.companyId))
-      .for("update")
-      .limit(1);
-    if (!company) throw new Error("Entreprise introuvable.");
-    if (company.status === "SUSPENDED" || company.status === "ARCHIVED") {
-      throw new Error("Réactivez l'entreprise avant de gérer son abonnement.");
+    if (!data || typeof data !== "object") {
+      throw new Error("Les informations d'abonnement sont invalides.");
+    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.companyId)) {
+      throw new Error("Identifiant d'entreprise invalide.");
+    }
+    validateSubscriptionPlanId(data.planId);
+    if (![1, 5, 12].includes(data.billingIntervalMonths)) {
+      throw new Error("La fréquence de facturation sélectionnée est invalide.");
+    }
+    if (typeof data.expiresOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(data.expiresOn)) {
+      throw new Error("La date d'expiration est invalide.");
     }
 
-    const [plan] = await tx.select({
-      id: subscriptionPlans.id,
-      maxStations: subscriptionPlans.maxStations,
-      maxUsers: subscriptionPlans.maxUsers,
-    })
-      .from(subscriptionPlans)
-      .where(and(
-        eq(subscriptionPlans.id, data.planId),
-        eq(subscriptionPlans.status, "ACTIVE"),
-      ))
-      .limit(1);
-    if (!plan) throw new Error("Cette formule n'est plus disponible.");
-
-    const [stationCount] = await tx.select({ value: count() })
-      .from(stations)
-      .where(eq(stations.companyId, company.id));
-    const [userCount] = await tx.select({ value: count() })
-      .from(users)
-      .where(eq(users.companyId, company.id));
-    if (stationCount.value > plan.maxStations || userCount.value > plan.maxUsers) {
-      throw new Error("Cette formule ne couvre pas le nombre actuel de stations ou d'utilisateurs de l'entreprise.");
+    const endDate = new Date(`${data.expiresOn}T23:59:59.999Z`);
+    if (
+      Number.isNaN(endDate.getTime()) ||
+      endDate.toISOString().slice(0, 10) !== data.expiresOn
+    ) {
+      throw new Error("La date d'expiration est invalide.");
     }
 
-    const previousSubscriptions = await tx.select({
-      id: subscriptions.id,
-      planId: subscriptions.planId,
-      status: subscriptions.status,
-      endDate: subscriptions.endDate,
-    })
-      .from(subscriptions)
-      .where(and(
-        eq(subscriptions.companyId, company.id),
-        inArray(subscriptions.status, ["ACTIVE", "PENDING"]),
-      ))
-      .for("update");
+    const result = await db.transaction(async (tx) => {
+      const [company] = await tx.select({
+        id: companies.id,
+        status: companies.status,
+      })
+        .from(companies)
+        .where(eq(companies.id, data.companyId))
+        .for("update")
+        .limit(1);
+      if (!company) throw new Error("Entreprise introuvable.");
+      if (company.status === "SUSPENDED" || company.status === "ARCHIVED") {
+        throw new Error("Réactivez l'entreprise avant de gérer son abonnement.");
+      }
 
-    if (previousSubscriptions.length > 0) {
-      const previousIds = previousSubscriptions.map((subscription) => subscription.id);
-      await tx.update(subscriptions)
-        .set({ status: "CANCELLED" })
-        .where(inArray(subscriptions.id, previousIds));
-      await tx.update(subscriptionPayments)
-        .set({ status: "CANCELLED" })
+      const [plan] = await tx.select({
+        id: subscriptionPlans.id,
+        maxStations: subscriptionPlans.maxStations,
+        maxUsers: subscriptionPlans.maxUsers,
+      })
+        .from(subscriptionPlans)
         .where(and(
-          inArray(subscriptionPayments.subscriptionId, previousIds),
-          eq(subscriptionPayments.status, "PENDING"),
-        ));
-    }
+          eq(subscriptionPlans.id, data.planId),
+          eq(subscriptionPlans.status, "ACTIVE"),
+        ))
+        .limit(1);
+      if (!plan) throw new Error("Cette formule n'est plus disponible.");
 
-    const [newSubscription] = await tx.insert(subscriptions).values({
-      companyId: company.id,
-      planId: plan.id,
-      startDate: new Date(),
-      endDate,
-      billingIntervalMonths: data.billingIntervalMonths,
-      status: "ACTIVE",
-    }).returning({ id: subscriptions.id });
+      const [stationCount] = await tx.select({ value: count() })
+        .from(stations)
+        .where(eq(stations.companyId, company.id));
+      const [userCount] = await tx.select({ value: count() })
+        .from(users)
+        .where(eq(users.companyId, company.id));
+      if (stationCount.value > plan.maxStations || userCount.value > plan.maxUsers) {
+        throw new Error("Cette formule ne couvre pas le nombre actuel de stations ou d'utilisateurs de l'entreprise.");
+      }
 
-    await tx.update(companies)
-      .set({ status: "ACTIVE" })
-      .where(eq(companies.id, company.id));
+      const previousSubscriptions = await tx.select({
+        id: subscriptions.id,
+        planId: subscriptions.planId,
+        status: subscriptions.status,
+        endDate: subscriptions.endDate,
+      })
+        .from(subscriptions)
+        .where(and(
+          eq(subscriptions.companyId, company.id),
+          inArray(subscriptions.status, ["ACTIVE", "PENDING", "EXPIRED"]),
+        ))
+        .for("update");
 
-    await tx.insert(platformAuditLogs).values({
-      userId: admin.id,
-      action: "COMPANY_SUBSCRIPTION_MANAGED",
-      entityType: "SUBSCRIPTION",
-      entityId: newSubscription.id,
-      oldValue: JSON.stringify(previousSubscriptions),
-      newValue: JSON.stringify({
+      if (previousSubscriptions.length > 0) {
+        const previousIds = previousSubscriptions.map((subscription) => subscription.id);
+        await tx.update(subscriptions)
+          .set({ status: "CANCELLED" })
+          .where(inArray(subscriptions.id, previousIds));
+        await tx.update(subscriptionPayments)
+          .set({ status: "CANCELLED" })
+          .where(and(
+            inArray(subscriptionPayments.subscriptionId, previousIds),
+            eq(subscriptionPayments.status, "PENDING"),
+          ));
+      }
+
+      const now = new Date();
+      const isPast = endDate.getTime() < now.getTime();
+
+      const insertedSubscriptions = await tx.insert(subscriptions).values({
+        companyId: company.id,
         planId: plan.id,
-        endDate: endDate.toISOString(),
+        startDate: now,
+        endDate,
         billingIntervalMonths: data.billingIntervalMonths,
-      }),
+        status: isPast ? "EXPIRED" : "ACTIVE",
+      }).returning({ id: subscriptions.id });
+
+      const newSub = insertedSubscriptions[0];
+      if (!newSub) throw new Error("Échec de la création de l'abonnement en base de données.");
+
+      await tx.update(companies)
+        .set({ status: isPast ? "EXPIRED" : "ACTIVE" })
+        .where(eq(companies.id, company.id));
+
+      await tx.insert(platformAuditLogs).values({
+        userId: admin.id,
+        action: "COMPANY_SUBSCRIPTION_MANAGED",
+        entityType: "SUBSCRIPTION",
+        entityId: newSub.id,
+        oldValue: JSON.stringify(previousSubscriptions),
+        newValue: JSON.stringify({
+          planId: plan.id,
+          endDate: endDate.toISOString(),
+          billingIntervalMonths: data.billingIntervalMonths,
+        }),
+      });
+
+      return { success: true, subscriptionId: newSub.id };
     });
 
-    return { success: true, subscriptionId: newSubscription.id };
-  });
+    revalidatePath("/superadmin/companies");
+    revalidatePath(`/superadmin/companies/${data.companyId}`);
+    revalidatePath("/superadmin/payments");
 
-  revalidatePath("/superadmin/companies");
-  revalidatePath("/superadmin/payments");
-  return result;
+    return result;
+  } catch (error: any) {
+    console.error("Erreur manageCompanySubscription:", error);
+    return { success: false, error: error.message || "Une erreur imprévue est survenue." };
+  }
 }
 
 export async function onboardCompany(data: {

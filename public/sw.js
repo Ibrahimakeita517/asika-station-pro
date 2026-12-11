@@ -8,10 +8,9 @@ if (workbox) {
   workbox.core.clientsClaim();
 
   // Nom du cache principal
-  const CACHE_VERSION = 'v920';
+  const CACHE_VERSION = 'v921';
 
-  // 1. Stratégie pour les Images (Logo, Icônes)
-  // On les garde en cache car elles changent rarement.
+  // 1. Stratégie pour les Images
   workbox.routing.registerRoute(
     ({ request }) => request.destination === 'image',
     new workbox.strategies.CacheFirst({
@@ -19,14 +18,13 @@ if (workbox) {
       plugins: [
         new workbox.expiration.ExpirationPlugin({
           maxEntries: 50,
-          maxAgeSeconds: 30 * 24 * 60 * 60, // 30 jours
+          maxAgeSeconds: 30 * 24 * 60 * 60,
         }),
       ],
     })
   );
 
-  // 2. Stratégie pour les Scripts et Styles (Next.js)
-  // On charge le cache immédiatement, mais on met à jour en arrière-plan.
+  // 2. Stratégie pour les Scripts et Styles
   workbox.routing.registerRoute(
     ({ request }) => request.destination === 'script' || request.destination === 'style',
     new workbox.strategies.StaleWhileRevalidate({
@@ -34,18 +32,35 @@ if (workbox) {
     })
   );
 
-  // 3. Stratégie pour la Navigation (Pages du logiciel)
-  // On veut les données les plus fraîches possibles (Réseau d'abord).
-  // Si le réseau met plus de 3 secondes ou échoue, on prend le cache.
+  // 3. Cas particulier : La page d'expiration
+  // On veut qu'elle soit toujours accessible, même avec des paramètres changeants.
+  workbox.routing.registerRoute(
+    ({ url }) => url.pathname.startsWith('/expired'),
+    new workbox.strategies.NetworkFirst({
+      cacheName: `asika-expired-${CACHE_VERSION}`,
+      networkTimeoutSeconds: 10, // Plus généreux pour les redirections
+      plugins: [
+        {
+          // S'assurer qu'on ignore les paramètres de recherche pour le cache si le réseau échoue
+          cachedResponseWillBeUsed: async ({ cachedResponse }) => {
+            if (cachedResponse) return cachedResponse;
+            return caches.match('/expired');
+          },
+        },
+      ],
+    })
+  );
+
+  // 4. Stratégie pour la Navigation générale
   workbox.routing.registerRoute(
     ({ event }) => event.request.mode === 'navigate',
     new workbox.strategies.NetworkFirst({
       cacheName: `asika-pages-${CACHE_VERSION}`,
-      networkTimeoutSeconds: 3,
+      networkTimeoutSeconds: 10, // Augmenté de 3s à 10s pour éviter les status 0
     })
   );
 
-  // 4. Stratégie par défaut pour les autres requêtes GET (hors API)
+  // 5. Stratégie par défaut (Runtime)
   workbox.routing.registerRoute(
     ({ request }) => request.method === 'GET' && !request.url.includes('/api/'),
     new workbox.strategies.NetworkFirst({
@@ -53,36 +68,28 @@ if (workbox) {
     })
   );
 
-  // 5. Gestion des Notifications Push
+  // 6. Gestion des Notifications Push
   self.addEventListener('push', (event) => {
     try {
       const data = event.data ? event.data.json() : { title: 'ASIKA STATIONS', body: 'Nouvelle alerte' };
-
       const options = {
         body: data.body,
         icon: '/img/logo-dark.png',
         badge: '/img/logo-dark.png',
         vibrate: [100, 50, 100],
-        data: {
-          url: data.url || '/'
-        }
+        data: { url: data.url || '/' }
       };
-
-      event.waitUntil(
-        self.registration.showNotification(data.title, options)
-      );
+      event.waitUntil(self.registration.showNotification(data.title, options));
     } catch (error) {
-      console.error('Erreur lors de la réception du push:', error);
+      console.error('Erreur push:', error);
     }
   });
 
   self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    event.waitUntil(
-      clients.openWindow(event.notification.data.url)
-    );
+    event.waitUntil(clients.openWindow(event.notification.data.url));
   });
 
 } else {
-  console.error('❌ Workbox n\'a pas pu être chargé.');
+  console.error('❌ Workbox non chargé.');
 }

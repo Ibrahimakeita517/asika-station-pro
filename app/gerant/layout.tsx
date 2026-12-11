@@ -18,6 +18,15 @@ export default async function ManagerLayout({
     redirect('/login');
   }
 
+  // Redirection si l'abonnement est expiré
+  if (user.subscriptionExpired) {
+    const company = await db.query.companies.findFirst({
+      where: eq(companies.id, user.companyId),
+      columns: { name: true },
+    });
+    redirect(`/expired?company=${encodeURIComponent(company?.name || "")}`);
+  }
+
   // Enrichissement avec les données de la station pour le Header
   const station = await db.query.stations.findFirst({
     where: and(

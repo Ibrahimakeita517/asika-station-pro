@@ -24,6 +24,7 @@ export default function PaymentsPage() {
   const [activeTab, setActiveTab] = useState("all");
   const [selectedPayment, setSelectedPayment] = useState<any>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     loadPayments();
@@ -59,9 +60,21 @@ export default function PaymentsPage() {
     }
   };
 
-  const filteredPayments = payments.filter(p =>
-    activeTab === "all" || p.status === activeTab
-  );
+  const filteredPayments = payments.filter(p => {
+    const matchesTab = activeTab === "all" || p.status === activeTab;
+    const matchesSearch =
+      p.company.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (p.reference && p.reference.toLowerCase().includes(searchQuery.toLowerCase()));
+    return matchesTab && matchesSearch;
+  });
+
+  const totalConfirmed = payments
+    .filter(p => p.status === 'CONFIRMED')
+    .reduce((sum, p) => sum + parseFloat(p.amount), 0);
+
+  const totalPending = payments
+    .filter(p => p.status === 'PENDING')
+    .reduce((sum, p) => sum + parseFloat(p.amount), 0);
 
   return (
     <div className="space-y-6">
@@ -78,27 +91,51 @@ export default function PaymentsPage() {
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-4 border-b border-neutral-100">
-        {[
-          { id: "all", label: "TOUS" },
-          { id: "PENDING", label: "EN ATTENTE" },
-          { id: "CONFIRMED", label: "CONFIRMÉS" },
-          { id: "REFUSED", label: "REFUSÉS" }
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-6 py-4 text-[10px] font-black tracking-[0.2em] transition-all relative ${
-              activeTab === tab.id ? "text-orange-600" : "text-neutral-400 hover:text-neutral-600"
-            }`}
-          >
-            {tab.label}
-            {activeTab === tab.id && (
-              <div className="absolute bottom-0 left-0 right-0 h-1 bg-orange-600 rounded-t-full"></div>
-            )}
-          </button>
-        ))}
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="bg-white p-6 rounded-[2rem] border border-neutral-100 shadow-sm">
+          <p className="text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-1">Revenu Total</p>
+          <p className="text-2xl font-black text-neutral-900">{totalConfirmed.toLocaleString()} <span className="text-xs">FCFA</span></p>
+        </div>
+        <div className="bg-white p-6 rounded-[2rem] border border-neutral-100 shadow-sm">
+          <p className="text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-1">En attente</p>
+          <p className="text-2xl font-black text-orange-600">{totalPending.toLocaleString()} <span className="text-xs">FCFA</span></p>
+        </div>
+        <div className="bg-[#171717] p-6 rounded-[2rem] text-white shadow-xl shadow-neutral-900/10">
+          <p className="text-[10px] font-black text-neutral-400 uppercase tracking-widest mb-1">Transactions</p>
+          <p className="text-2xl font-black">{payments.length}</p>
+        </div>
+      </div>
+
+      {/* Filters & Search */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 rounded-[2rem] border border-neutral-100">
+        <div className="relative flex-1 max-w-md">
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
+          <input
+            type="text"
+            placeholder="Rechercher une entreprise ou référence..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-12 pr-4 py-3 bg-neutral-50 border-2 border-neutral-50 rounded-2xl text-xs font-bold focus:border-orange-500 focus:bg-white outline-none transition-all"
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          {[
+            { id: "all", label: "Tous" },
+            { id: "PENDING", label: "En attente" },
+            { id: "CONFIRMED", label: "Confirmés" },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-6 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                activeTab === tab.id ? "bg-orange-600 text-white shadow-lg shadow-orange-900/20" : "bg-neutral-50 text-neutral-400 hover:bg-neutral-100"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Payments List */}

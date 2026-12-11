@@ -18,9 +18,11 @@ export const auth = createNeonAuth({
     },
 });
 
-export type SessionUser = Omit<typeof users.$inferSelect, "password">;
+export type SessionUser = Omit<typeof users.$inferSelect, "password"> & {
+  subscriptionExpired?: boolean;
+};
 
-export async function getSessionUser(): Promise<SessionUser | null> {
+export async function getSessionUser(options: { checkSubscription?: boolean } = { checkSubscription: true }): Promise<SessionUser | null> {
   const cookieStore = await cookies();
   const appSession = verifySessionToken(cookieStore.get(APP_SESSION_COOKIE)?.value);
   let userId = appSession?.userId;
@@ -38,41 +40,18 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!user || user.status !== "ACTIVE") return null;
   if (appSession && user.sessionVersion !== appSession.sessionVersion) return null;
 
-  if (user.role !== "ADMIN" && user.role !== "SUPERADMIN") {
+  // Initialisation par défaut (valide pour les admins)
+  const resultUser: SessionUser = { ...user, subscriptionExpired: false };
+
+  if (user.role !== "ADMIN" && user.role !== "SUPERADMIN" && options.checkSubscription) {
     if (!user.companyId) return null;
-    const [company] = await db.select({
-      status: companies.status,
-      createdAt: companies.createdAt,
-    })
-      .from(companies)
-      .where(eq(companies.id, user.companyId))
-      .limit(1);
-    if (!company) return null;
 
-    const [[settings], activeSubscriptions] = await Promise.all([
-      db.select({ gracePeriodDays: platformSettings.gracePeriodDays })
-        .from(platformSettings)
-        .orderBy(desc(platformSettings.updatedAt))
-        .limit(1),
-      db.select({
-        status: subscriptions.status,
-        startDate: subscriptions.startDate,
-        endDate: subscriptions.endDate,
-      })
-        .from(subscriptions)
-        .where(and(
-          eq(subscriptions.companyId, user.companyId),
-          inArray(subscriptions.status, ["ACTIVE", "PENDING"]),
-        )),
-    ]);
+    const { getCompanySubscriptionStatus } = await import("./subscription");
+    const { isValid } = await getCompanySubscriptionStatus(user.companyId);
 
-    if (!canCompanyAccess(
-      company,
-      activeSubscriptions,
-      settings?.gracePeriodDays ?? 3,
-      new Date(),
-    )) {
-      return null;
+    if (!isValid) {
+      resultUser.subscriptionExpired = true;
+      // Note: On ne retourne pas null ici pour permettre au layout de rediriger vers /expired
     }
 
     if (user.stationId) {
@@ -84,5 +63,5 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     }
   }
 
-  return user;
+  return resultUser;
 }

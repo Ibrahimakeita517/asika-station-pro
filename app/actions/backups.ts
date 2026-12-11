@@ -28,6 +28,7 @@ type BackupRunRecord = {
   archive_bytes: string | number | null;
   chunks_count: number | null;
   sha256: string | null;
+  encryption_key_id: string | null;
   source_run_id: string | null;
   failure_reason: string | null;
 };
@@ -161,7 +162,7 @@ export async function getBackupDashboard() {
   await requirePlatformAdmin();
   const runs = await withBackupDatabase(async (database) => database<BackupRunRecord[]>`
     SELECT id, run_type, status, started_at, finished_at, duration_ms,
-           archive_bytes, chunks_count, sha256, source_run_id, failure_reason
+           archive_bytes, chunks_count, sha256, encryption_key_id, source_run_id, failure_reason
     FROM backup_runs
     ORDER BY started_at DESC
     LIMIT 100

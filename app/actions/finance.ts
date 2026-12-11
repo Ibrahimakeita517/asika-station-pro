@@ -1,11 +1,12 @@
 "use server";
 
 import { db } from "@/db";
-import { cashReceipts, shifts, pompisteDebts, expenses, deliveries, tanks, suppliers, approvalRequests, stations, users, companySettings } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { cashReceipts, shifts, pompisteDebts, expenses, deliveries, tanks, suppliers, approvalRequests, stations, users, companySettings, subscriptions } from "@/db/schema";
+import { eq, and, sql, desc, gte, lte } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getTenantUser, requireTenantStation, type TenantStationContext } from "@/lib/tenant-security";
 import { convertToXof, getCompanyCurrencyConfig } from "@/lib/company-currency";
+import { sendPushNotification } from "@/lib/push/notifications";
 
 type ManagerContextUser = TenantStationContext["user"];
 
@@ -91,6 +92,20 @@ export async function recordExpense(formData: FormData) {
     revalidatePath("/gerant/expenses");
     if (pendingApproval) {
       revalidatePath("/pdg/approvals");
+
+      // Notify PDG
+      const pdgUsers = await db.select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.companyId, user.companyId), eq(users.role, "PDG")));
+
+      for (const pdg of pdgUsers) {
+        await sendPushNotification(pdg.id, {
+          title: "Nouvelle demande d'approbation",
+          body: `Une dépense de ${amountXof} FCFA nécessite votre validation (${category}).`,
+          data: { url: "/pdg/approvals" }
+        });
+      }
+
       return {
         success: true,
         pendingApproval: true,
@@ -371,5 +386,96 @@ export async function addSupplier(formData: FormData) {
   } catch (error) {
     console.error("Error adding supplier:", error);
     return { success: false, error: "Erreur lors de l'ajout du fournisseur" };
+  }
+}
+
+/**
+ * Agrégation financière pour le dashboard PDG
+ */
+export async function getCompanyFinancialSummary(companyId: string, startDate: Date, endDate: Date) {
+  const user = await getTenantUser(["PDG", "ADMIN"]);
+  if (!user || (user.role === "PDG" && user.companyId !== companyId)) {
+    throw new Error("Accès non autorisé aux données financières.");
+  }
+
+  try {
+    const expensesTotal = await db.select({
+      total: sql<string>`SUM(CAST(${expenses.amount} AS NUMERIC))`
+    })
+      .from(expenses)
+      .innerJoin(stations, eq(expenses.stationId, stations.id))
+      .where(and(
+        eq(stations.companyId, companyId),
+        gte(expenses.date, startDate),
+        lte(expenses.date, endDate)
+      ));
+
+    const revenueTotal = await db.select({
+      total: sql<string>`SUM(CAST(${cashReceipts.amountReceived} AS NUMERIC))`
+    })
+      .from(cashReceipts)
+      .innerJoin(shifts, eq(cashReceipts.shiftId, shifts.id))
+      .innerJoin(stations, eq(shifts.stationId, stations.id))
+      .where(and(
+        eq(stations.companyId, companyId),
+        gte(cashReceipts.receivedAt, startDate),
+        lte(cashReceipts.receivedAt, endDate)
+      ));
+
+    const deliveriesTotal = await db.select({
+      total: sql<string>`SUM(CAST(${deliveries.totalAmount} AS NUMERIC))`
+    })
+      .from(deliveries)
+      .innerJoin(stations, eq(deliveries.stationId, stations.id))
+      .where(and(
+        eq(stations.companyId, companyId),
+        gte(deliveries.receivedAt, startDate),
+        lte(deliveries.receivedAt, endDate)
+      ));
+
+    return {
+      revenue: Number(revenueTotal[0]?.total || 0),
+      expenses: Number(expensesTotal[0]?.total || 0),
+      purchases: Number(deliveriesTotal[0]?.total || 0),
+      net: Number(revenueTotal[0]?.total || 0) - Number(expensesTotal[0]?.total || 0) - Number(deliveriesTotal[0]?.total || 0)
+    };
+  } catch (error) {
+    console.error("Error fetching financial summary:", error);
+    return { revenue: 0, expenses: 0, purchases: 0, net: 0 };
+  }
+}
+
+export async function checkSubscriptionWarnings() {
+  // Cette fonction serait normalement appelée par un CRON job,
+  // mais on peut aussi la déclencher lors de la connexion d'un admin.
+  const user = await getTenantUser(["ADMIN"]);
+  if (!user) return;
+
+  const soonExpiring = await db.select({
+    id: subscriptions.id,
+    companyId: subscriptions.companyId,
+    endDate: subscriptions.endDate,
+    companyName: companies.name
+  })
+    .from(subscriptions)
+    .innerJoin(companies, eq(subscriptions.companyId, companies.id))
+    .where(and(
+      eq(subscriptions.status, "ACTIVE"),
+      sql`${subscriptions.endDate} <= NOW() + INTERVAL '7 days'`,
+      sql`${subscriptions.endDate} > NOW()`
+    ));
+
+  for (const sub of soonExpiring) {
+    const pdgUsers = await db.select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.companyId, sub.companyId), eq(users.role, "PDG")));
+
+    for (const pdg of pdgUsers) {
+      await sendPushNotification(pdg.id, {
+        title: "Abonnement bientôt expiré",
+        body: `Votre abonnement pour ${sub.companyName} se termine le ${sub.endDate.toLocaleDateString('fr-FR')}.`,
+        data: { url: "/pdg/subscription" }
+      });
+    }
   }
 }

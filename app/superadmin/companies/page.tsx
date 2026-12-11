@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Building2,
   Search,
@@ -27,6 +28,7 @@ import {
 import CompanyAccessModal from "@/components/superadmin/CompanyAccessModal";
 
 export default function CompaniesPage() {
+  const router = useRouter();
   const [companies, setCompanies] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
@@ -202,14 +204,18 @@ export default function CompaniesPage() {
               </thead>
               <tbody className="divide-y divide-neutral-100">
                 {filteredCompanies.map((company) => (
-                  <tr key={company.id} className="hover:bg-neutral-50/50 transition-colors group">
+                  <tr
+                    key={company.id}
+                    onClick={() => router.push(`/superadmin/companies/${company.id}`)}
+                    className="hover:bg-neutral-50/50 transition-colors group cursor-pointer"
+                  >
                     <td className="px-8 py-6">
                       <div className="flex items-center gap-4">
-                        <div className="h-12 w-12 rounded-2xl bg-[#171717] flex items-center justify-center text-white text-lg font-black shadow-lg">
+                        <div className="h-12 w-12 rounded-2xl bg-[#171717] flex items-center justify-center text-white text-lg font-black shadow-lg group-hover:bg-orange-600 transition-colors">
                           {company.name.charAt(0)}
                         </div>
                         <div>
-                          <p className="text-sm font-black text-neutral-900">{company.name}</p>
+                          <p className="text-sm font-black text-neutral-900 group-hover:text-orange-600 transition-colors">{company.name}</p>
                           <p className="text-[10px] text-neutral-400 font-bold uppercase flex items-center gap-1.5 mt-0.5">
                             <Calendar className="h-3 w-3" /> Inscrit le {new Date(company.createdAt).toLocaleDateString()}
                           </p>
@@ -248,18 +254,18 @@ export default function CompaniesPage() {
                         {company.status}
                       </span>
                     </td>
-                    <td className="px-8 py-6 text-right">
+                    <td className="px-8 py-6 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-2">
                         {company.status === "ACTIVE" ? (
                           <button
-                            onClick={() => handleStatusChange(company.id, "SUSPENDED")}
+                            onClick={(e) => { e.stopPropagation(); handleStatusChange(company.id, "SUSPENDED"); }}
                             className="px-4 py-2 text-[9px] font-black text-rose-600 bg-rose-50 border border-rose-100 rounded-xl hover:bg-rose-100 uppercase tracking-widest transition-all"
                           >
                             Suspendre
                           </button>
                         ) : company.status === "SUSPENDED" ? (
                           <button
-                            onClick={() => handleStatusChange(company.id, "ACTIVE")}
+                            onClick={(e) => { e.stopPropagation(); handleStatusChange(company.id, "ACTIVE"); }}
                             className="px-4 py-2 text-[9px] font-black text-emerald-600 bg-emerald-50 border border-emerald-100 rounded-xl hover:bg-emerald-100 uppercase tracking-widest transition-all"
                           >
                             Activer
@@ -267,7 +273,7 @@ export default function CompaniesPage() {
                         ) : null}
                         {new Set(["TRIAL", "ACTIVE", "EXPIRED"]).has(company.status) && (
                           <button
-                            onClick={() => void openSubscriptionManagement(company)}
+                            onClick={(e) => { e.stopPropagation(); void openSubscriptionManagement(company); }}
                             className="px-4 py-2 text-[9px] font-black text-orange-700 bg-orange-50 border border-orange-100 rounded-xl hover:bg-orange-100 uppercase tracking-widest transition-all"
                           >
                             {company.status === "TRIAL"
@@ -277,7 +283,7 @@ export default function CompaniesPage() {
                         )}
                         <button
                           type="button"
-                          onClick={() => setAccessCompany(company)}
+                          onClick={(e) => { e.stopPropagation(); setAccessCompany(company); }}
                           className="flex items-center gap-2 rounded-xl border border-orange-100 bg-orange-50 px-3 py-2.5 text-[9px] font-black uppercase tracking-widest text-orange-700 transition-all hover:bg-orange-100"
                         >
                           <UserRound className="h-4 w-4" />
@@ -349,7 +355,6 @@ export default function CompaniesPage() {
                   <input
                     id="company-subscription-expiry"
                     type="date"
-                    min={new Date().toISOString().slice(0, 10)}
                     value={subscriptionExpiresOn}
                     onChange={(event) => setSubscriptionExpiresOn(event.target.value)}
                     required

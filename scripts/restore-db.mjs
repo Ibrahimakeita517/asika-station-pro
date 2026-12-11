@@ -13,8 +13,8 @@ import { sendBackupFailureAlert } from "../lib/backup-notify.mjs";
 import { getPgEnvironment } from "../lib/backup-pg-env.mjs";
 import {
   createBackupDecipher,
-  getBackupEncryptionKey,
 } from "../lib/backup-encryption.mjs";
+import { getBackupEncryptionKeyById } from "../lib/backup-key-store.mjs";
 import { appendBackupLog } from "../lib/backup-logger.mjs";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
@@ -75,7 +75,9 @@ async function* getEncryptedChunks(database, sourceRun) {
   }
 }
 
-function createArchiveDecipher(sourceRun, encryptionKey) {
+function createArchiveDecipher(sourceRun) {
+  const keyId = sourceRun.encryption_key_id || "default";
+  const encryptionKey = getBackupEncryptionKeyById(keyId);
   return createBackupDecipher(
     encryptionKey,
     sourceRun.encryption_nonce,
@@ -83,7 +85,7 @@ function createArchiveDecipher(sourceRun, encryptionKey) {
   );
 }
 
-async function verifyArchiveIntegrity(database, sourceRun, encryptionKey) {
+async function verifyArchiveIntegrity(database, sourceRun) {
   const hash = createHash("sha256");
   let bytes = 0;
   const checksumSink = new Writable({
@@ -96,7 +98,7 @@ async function verifyArchiveIntegrity(database, sourceRun, encryptionKey) {
 
   await pipeline(
     Readable.from(getEncryptedChunks(database, sourceRun)),
-    createArchiveDecipher(sourceRun, encryptionKey),
+    createArchiveDecipher(sourceRun),
     checksumSink,
   );
 
@@ -108,7 +110,7 @@ async function verifyArchiveIntegrity(database, sourceRun, encryptionKey) {
   }
 }
 
-async function runPgRestore(database, sourceRun, encryptionKey, targetUrl) {
+async function runPgRestore(database, sourceRun, targetUrl) {
   const child = spawn(
     "pg_restore",
     ["--exit-on-error", "--single-transaction", "--no-owner", "--no-acl", "-"],
@@ -132,7 +134,7 @@ async function runPgRestore(database, sourceRun, encryptionKey, targetUrl) {
   try {
     await pipeline(
       Readable.from(getEncryptedChunks(database, sourceRun)),
-      createArchiveDecipher(sourceRun, encryptionKey),
+      createArchiveDecipher(sourceRun),
       child.stdin,
     );
     const exitCode = await childExit;
@@ -166,7 +168,6 @@ async function main() {
   }
   const sourceRunId = getArguments();
   assertRestoreTargetIsSeparate(process.env);
-  const encryptionKey = getBackupEncryptionKey(process.env.BACKUP_ENCRYPTION_KEY);
 
   const backupDatabase = postgres(process.env.BACKUP_DATABASE_URL, {
     max: 2,
@@ -192,7 +193,7 @@ async function main() {
 
     const [sourceRun] = await backupDatabase`
       SELECT id, status, archive_bytes, chunks_count, sha256,
-             encryption_nonce, encryption_tag
+             encryption_nonce, encryption_tag, encryption_key_id
       FROM backup_runs
       WHERE id = ${sourceRunId} AND run_type IN ('scheduled', 'manual')
       LIMIT 1
@@ -210,11 +211,10 @@ async function main() {
 
     try {
       await assertRestoreDatabaseIsEmpty(restoreDatabase);
-      await verifyArchiveIntegrity(backupDatabase, sourceRun, encryptionKey);
+      await verifyArchiveIntegrity(backupDatabase, sourceRun);
       await runPgRestore(
         backupDatabase,
         sourceRun,
-        encryptionKey,
         process.env.BACKUP_RESTORE_DATABASE_URL,
       );
 

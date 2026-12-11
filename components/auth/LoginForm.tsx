@@ -1,17 +1,30 @@
 "use client";
 
 import { useActionState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { Mail, Lock, Loader2, AlertCircle } from "lucide-react";
 import { loginAction } from "@/app/actions/auth";
-import { useRouter } from "next/navigation";
 
 export default function LoginForm() {
   const router = useRouter();
   const [state, formAction, isPending] = useActionState(loginAction, null);
 
   useEffect(() => {
-    if (state?.success && state?.redirect) {
-      router.push(state.redirect);
+    // Redirection si le compte est expiré (Pas de session créée côté serveur)
+    if (state?.expired) {
+      if (state.companyName) {
+        localStorage.setItem("expired_company_name", state.companyName);
+        router.push(`/expired?company=${encodeURIComponent(state.companyName)}`);
+      } else {
+        router.push("/expired");
+      }
+      return;
+    }
+
+    // Redirection en cas de succès (Session créée côté serveur)
+    if (state?.success && state?.redirectTo) {
+      router.push(state.redirectTo);
+      // On force un rafraîchissement pour que les layouts serveur prennent en compte la nouvelle session
       router.refresh();
     }
   }, [state, router]);

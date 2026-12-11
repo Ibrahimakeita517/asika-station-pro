@@ -13,8 +13,8 @@ import { sendBackupFailureAlert } from "../lib/backup-notify.mjs";
 import { getPgEnvironment } from "../lib/backup-pg-env.mjs";
 import {
   createBackupCipher,
-  getBackupEncryptionKey,
 } from "../lib/backup-encryption.mjs";
+import { getBackupEncryptionKeyById } from "../lib/backup-key-store.mjs";
 import { appendBackupLog } from "../lib/backup-logger.mjs";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
@@ -153,12 +153,13 @@ async function runWithRetries(database, sourceProjectId, runType, maxAttempts, e
   let finalError;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const runId = randomUUID();
-    const startedAt = Date.now();
-    await database`
-      INSERT INTO backup_runs (id, run_type, status, source_project)
-      VALUES (${runId}, ${runType}, 'running', ${sourceProjectId})
-    `;
+  const runId = randomUUID();
+  const startedAt = Date.now();
+  const keyId = process.env.BACKUP_ENCRYPTION_KEY_ID || "default";
+  await database`
+    INSERT INTO backup_runs (id, run_type, status, source_project, encryption_key_id)
+    VALUES (${runId}, ${runType}, 'running', ${sourceProjectId}, ${keyId})
+  `;
 
     try {
       const result = await archiveAndStore(
@@ -178,7 +179,8 @@ async function runWithRetries(database, sourceProjectId, runType, maxAttempts, e
             chunks_count = ${result.chunks},
             sha256 = ${result.sha256},
             encryption_nonce = ${result.nonce},
-            encryption_tag = ${result.tag}
+            encryption_tag = ${result.tag},
+            encryption_key_id = ${keyId}
         WHERE id = ${runId}
       `;
 
@@ -227,7 +229,8 @@ async function runWithRetries(database, sourceProjectId, runType, maxAttempts, e
 async function main() {
   const runType = getRunType();
   const { sourceProjectId } = assertBackupSourceIsApproved(process.env);
-  const encryptionKey = getBackupEncryptionKey(process.env.BACKUP_ENCRYPTION_KEY);
+  const keyId = process.env.BACKUP_ENCRYPTION_KEY_ID || "default";
+  const encryptionKey = getBackupEncryptionKeyById(keyId);
   const maxAttempts = Number.parseInt(process.env.BACKUP_MAX_ATTEMPTS || "3", 10);
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 5) {
     throw new Error("BACKUP_MAX_ATTEMPTS must be an integer from 1 to 5.");
