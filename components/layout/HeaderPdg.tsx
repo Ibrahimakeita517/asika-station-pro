@@ -4,13 +4,20 @@ import { User, Menu, LogOut, Search, Settings } from "lucide-react";
 import { useState } from "react";
 import Link from "next/link";
 import NotificationPopover from "@/components/pdg/NotificationPopover";
+import { logoutAction } from "@/app/actions/auth";
+import { cn } from "@/lib/utils";
 
 interface HeaderProps {
   onMenuClick: () => void;
+  performanceTrend?: { trend: string; isUp: boolean };
 }
 
-export default function HeaderPdg({ onMenuClick }: HeaderProps) {
+export default function HeaderPdg({ onMenuClick, performanceTrend }: HeaderProps) {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+
+  const handleLogout = async () => {
+    await logoutAction();
+  };
 
   const now = new Date();
   const options: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' };
@@ -44,7 +51,12 @@ export default function HeaderPdg({ onMenuClick }: HeaderProps) {
       <div className="flex items-center gap-2 md:gap-4">
         <div className="hidden md:flex flex-col items-end mr-2">
             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none">Global Performance</span>
-            <span className="text-xs font-black text-emerald-600 mt-0.5">+12.4% ce mois</span>
+            <span className={cn(
+              "text-xs font-black mt-0.5",
+              performanceTrend?.isUp ? "text-emerald-600" : "text-rose-600"
+            )}>
+              {performanceTrend?.isUp ? "+" : "-"}{performanceTrend?.trend || "0.0"}% ce mois
+            </span>
         </div>
 
         <NotificationPopover />
@@ -78,7 +90,10 @@ export default function HeaderPdg({ onMenuClick }: HeaderProps) {
                   <User className="h-4 w-4 text-slate-400" /> Profil Dirigeant
                 </Link>
                 <hr className="my-1 border-slate-50" />
-                <button className="w-full px-4 py-2 text-left text-sm text-rose-600 hover:bg-rose-50 flex items-center gap-3 transition-colors font-bold">
+                <button
+                  onClick={handleLogout}
+                  className="w-full px-4 py-2 text-left text-sm text-rose-600 hover:bg-rose-50 flex items-center gap-3 transition-colors font-bold"
+                >
                   <LogOut className="h-4 w-4" /> Déconnexion
                 </button>
               </div>

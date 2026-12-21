@@ -6,6 +6,7 @@ import { getTenantUser } from "@/lib/tenant-security";
 import { db } from "@/db";
 import { companies } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { getGlobalPerformanceTrend } from "@/app/actions/pdg";
 
 export default async function PdgLayout({
   children,
@@ -17,17 +18,24 @@ export default async function PdgLayout({
 
   // Redirection si l'abonnement est expiré
   if (user.subscriptionExpired) {
-    const company = await db.query.companies.findFirst({
-      where: eq(companies.id, user.companyId),
-      columns: { name: true },
-    });
+    const results = await db.select({ name: companies.name })
+      .from(companies)
+      .where(eq(companies.id, user.companyId))
+      .limit(1);
+    const company = results[0];
     redirect(`/expired?company=${encodeURIComponent(company?.name || "")}`);
   }
 
-  const currencyConfig = await getCompanyCurrencyConfig(user.companyId);
+  const [currencyConfig, performanceTrend] = await Promise.all([
+    getCompanyCurrencyConfig(user.companyId),
+    getGlobalPerformanceTrend()
+  ]);
+
   return (
     <TenantCurrencyProvider config={currencyConfig}>
-      <PdgLayoutClient>{children}</PdgLayoutClient>
+      <PdgLayoutClient performanceTrend={performanceTrend}>
+        {children}
+      </PdgLayoutClient>
     </TenantCurrencyProvider>
   );
 }

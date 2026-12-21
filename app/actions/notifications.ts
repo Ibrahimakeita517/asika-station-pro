@@ -1,78 +1,89 @@
 "use server";
 
 import { db } from "@/db";
-import { tanks, anomalies, users, pumps, stations } from "@/db/schema";
-import { eq, and, desc, lt, gte } from "drizzle-orm";
-import { requireTenantStation } from "@/lib/tenant-security";
+import { pushSubscriptions, incidents, anomalies, tanks } from "@/db/schema";
+import { getCurrentUser } from "./auth";
+import { eq, and, desc, lt, sql } from "drizzle-orm";
 
 export async function getUrgentNotifications(stationId: string) {
   try {
-    const { user, companyId } = await requireTenantStation(
-      ["GERANT"],
-      stationId,
-      "Accès réservé au gérant de cette station.",
-    );
+    const [openIncidents, newAnomalies, lowStockTanks] = await Promise.all([
+      db.query.incidents.findMany({
+        where: and(eq(incidents.stationId, stationId), eq(incidents.status, "OPEN")),
+        limit: 5,
+        orderBy: [desc(incidents.createdAt)],
+      }),
+      db.query.anomalies.findMany({
+        where: and(eq(anomalies.stationId, stationId), eq(anomalies.status, "NEW")),
+        limit: 5,
+        orderBy: [desc(anomalies.detectedAt)],
+      }),
+      db.select().from(tanks).where(and(
+        eq(tanks.stationId, stationId),
+        sql`CAST(${tanks.currentStock} AS NUMERIC) <= CAST(${tanks.alertThreshold} AS NUMERIC)`
+      )).limit(5)
+    ]);
 
-    const notifications: any[] = [];
-
-    // 1. Alertes Stocks Bas
-    const lowStocks = await db
-      .select()
-      .from(tanks)
-      .where(
-        and(
-          eq(tanks.stationId, stationId),
-          lt(tanks.currentStock, tanks.alertThreshold)
-        )
-      );
-
-    lowStocks.forEach(tank => {
-      notifications.push({
-        id: `stock-${tank.id}`,
-        title: `Stock Bas : ${tank.fuelType}`,
-        message: `La cuve ${tank.name} est à ${tank.currentStock}L. Seuil d'alerte à ${tank.alertThreshold}L.`,
-        category: "STOCK",
+    const notifications = [
+      ...openIncidents.map(i => ({
+        id: `incident-${i.id}`,
+        category: "INCIDENT",
+        title: i.type,
+        message: i.description,
         urgent: true,
-        time: "Réel",
-        actionUrl: "/gerant/stocks"
-      });
-    });
+        time: new Date(i.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+      })),
+      ...newAnomalies.map(a => ({
+        id: `anomaly-${a.id}`,
+        category: "ANOMALIE",
+        title: a.type,
+        message: a.description,
+        urgent: a.severity === "HIGH" || a.severity === "CRITICAL",
+        time: new Date(a.detectedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+      })),
+      ...lowStockTanks.map(t => ({
+        id: `stock-${t.id}`,
+        category: "STOCK",
+        title: `Stock bas : ${t.name}`,
+        message: `Le niveau est à ${t.currentStock} L (Seuil : ${t.alertThreshold} L)`,
+        urgent: true,
+        time: "Maintenant"
+      }))
+    ];
 
-    // 2. Anomalies de Passation en attente
-    const pendingAnomalies = await db
-      .select({
-        id: anomalies.id,
-        type: anomalies.type,
-        message: anomalies.description,
-        createdAt: anomalies.detectedAt,
-        pompisteName: users.name,
-      })
-      .from(anomalies)
-      .leftJoin(users, eq(anomalies.detectedById, users.id))
+    return notifications;
+  } catch (error) {
+    console.error("Erreur recoupement notifications:", error);
+    return [];
+  }
+}
+
+export async function saveSubscriptionAction(subscription: string) {
+  const user = await getCurrentUser();
+  if (!user) return { error: "Non authentifié" };
+
+  try {
+    // Vérifier si cet appareil est déjà enregistré pour éviter les doublons
+    const existing = await db.select()
+      .from(pushSubscriptions)
       .where(
         and(
-          eq(anomalies.stationId, stationId),
-          eq(anomalies.companyId, user.companyId),
-          eq(anomalies.status, "NEW")
+          eq(pushSubscriptions.userId, user.id),
+          eq(pushSubscriptions.subscription, subscription)
         )
       )
-      .limit(5);
+      .limit(1);
 
-    pendingAnomalies.forEach(ano => {
-      notifications.push({
-        id: `ano-${ano.id}`,
-        title: "Anomalie de Passation",
-        message: `${ano.pompisteName} signale : ${ano.message}`,
-        category: "PASSATION",
-        urgent: ano.type === "CRITICAL",
-        time: new Date(ano.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
-        actionUrl: "/gerant/anomalies"
+    if (existing.length === 0) {
+      await db.insert(pushSubscriptions).values({
+        userId: user.id,
+        subscription: subscription,
       });
-    });
+    }
 
-    return notifications.sort((a, b) => (a.urgent === b.urgent ? 0 : a.urgent ? -1 : 1));
+    return { success: true };
   } catch (error) {
-    console.error("Erreur notifications:", error);
-    return [];
+    console.error("Erreur sauvegarde subscription:", error);
+    return { error: "Échec de l'enregistrement de l'appareil" };
   }
 }

@@ -1,104 +1,161 @@
 "use client";
 
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Mail, Lock, Loader2, AlertCircle } from "lucide-react";
+import { Mail, Lock, Loader2, AlertCircle, Eye, EyeOff, ArrowRight } from "lucide-react";
 import { loginAction } from "@/app/actions/auth";
 
 export default function LoginForm() {
   const router = useRouter();
+  const [showPassword, setShowPassword] = useState(false);
   const [state, formAction, isPending] = useActionState(loginAction, null);
 
   useEffect(() => {
-    // Redirection si le compte est expiré (Pas de session créée côté serveur)
     if (state?.expired) {
-      if (state.companyName) {
-        localStorage.setItem("expired_company_name", state.companyName);
-        router.push(`/expired?company=${encodeURIComponent(state.companyName)}`);
-      } else {
-        router.push("/expired");
-      }
+      const name = state.companyName || "";
+      localStorage.setItem("expired_company_name", name);
+      router.push(`/expired?company=${encodeURIComponent(name)}`);
       return;
     }
-
-    // Redirection en cas de succès (Session créée côté serveur)
     if (state?.success && state?.redirectTo) {
       router.push(state.redirectTo);
-      // On force un rafraîchissement pour que les layouts serveur prennent en compte la nouvelle session
       router.refresh();
     }
   }, [state, router]);
 
   return (
-    <div className="w-full max-w-md p-8 bg-brand-black rounded-3xl shadow-2xl border border-white/5">
-      <div className="text-center mb-8">
-        <div className="mb-8 -mx-8 -mt-8 flex justify-center items-center overflow-hidden rounded-t-3xl bg-brand-black h-[250px] border-b border-white/10 p-6">
-          <img
-            src="/img/logo.png"
-            alt="ASIKA STATIONS"
-            className="w-full h-full object-contain pointer-events-none select-none"
-          />
-        </div>
-        <p className="text-white/50 font-medium italic text-sm">Connexion à votre espace sécurisé</p>
-      </div>
-
+    <div className="w-full space-y-8">
+      {/* Affichage des erreurs avec un style "Glass Alert" */}
       {state?.error && (
-        <div className="mb-6 p-4 bg-brand-orange/10 border-l-4 border-brand-orange text-brand-orange flex items-center gap-3 animate-in fade-in slide-in-from-top-2">
-          <AlertCircle className="h-5 w-5 shrink-0" />
-          <p className="text-xs font-bold uppercase">{state.error}</p>
+        <div className="p-4 bg-red-500/10 border border-red-500/20 backdrop-blur-md rounded-2xl flex items-center gap-3 animate-in slide-in-from-top-4 duration-500">
+          <AlertCircle className="h-5 w-5 text-red-500 shrink-0" />
+          <p className="text-xs font-bold text-red-200 uppercase tracking-widest leading-tight">
+            {state.error === "Identifiant ou mot de passe incorrect." ? "Accès refusé : Identifiants invalides" : state.error}
+          </p>
         </div>
       )}
 
-      <form action={formAction} className="space-y-5">
-        <div className="space-y-1.5">
-          <label className="text-xs font-black text-white/40 uppercase tracking-widest ml-1">Téléphone ou adresse e-mail</label>
-          <div className="relative">
-            <Mail className="absolute left-4 top-4 h-5 w-5 text-white/20" />
-            <input
-              name="email"
-              type="text"
-              required
-              className="w-full pl-12 pr-4 py-4 bg-white/5 border border-white/10 rounded-2xl outline-none focus:ring-2 focus:ring-brand-orange focus:bg-white/10 transition-all text-white font-medium placeholder:text-white/20"
-              placeholder="Téléphone ou adresse e-mail"
-            />
-          </div>
-        </div>
+      <form action={formAction} className="space-y-6">
+        {state?.requires2FA ? (
+          <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300">
+            <div className="relative group text-center">
+              <label className="block text-[10px] font-black text-brand-orange uppercase tracking-[0.3em] mb-4">
+                Code de vérification 2FA
+              </label>
+              <div className="relative">
+                <input
+                  name="twoFactorCode"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  required
+                  autoFocus
+                  className="w-full bg-transparent border-b border-white/10 py-4 text-center outline-none focus:border-brand-orange text-white text-3xl tracking-[0.5em] font-black placeholder:text-white/5 transition-all"
+                  placeholder="000000"
+                />
+                <div className="absolute bottom-0 left-0 w-0 h-px bg-brand-orange group-focus-within:w-full transition-all duration-700" />
+              </div>
+              <p className="mt-4 text-[10px] text-white/40 font-medium uppercase tracking-widest">
+                Entrez le code généré par votre application
+              </p>
+            </div>
 
-        <div className="space-y-1.5">
-          <label className="text-xs font-black text-white/40 uppercase tracking-widest ml-1">Mot de passe</label>
-          <div className="relative">
-            <Lock className="absolute left-4 top-4 h-5 w-5 text-white/20" />
-            <input
-              name="password"
-              type="password"
-              required
-              className="w-full pl-12 pr-4 py-4 bg-white/5 border border-white/10 rounded-2xl outline-none focus:ring-2 focus:ring-brand-orange focus:bg-white/10 transition-all text-white font-medium placeholder:text-white/20"
-              placeholder="••••••••"
-            />
+            {/* Hidden fields to preserve credentials */}
+            <input type="hidden" name="email" value={state.email || ""} />
+            <input type="hidden" name="password" value={state.password || ""} />
           </div>
-        </div>
+        ) : (
+          <>
+            {/* Champ Email / Tel avec ligne d'accentuation */}
+            <div className="relative group">
+              <label className="block text-[10px] font-black text-white/20 uppercase tracking-[0.3em] mb-2 ml-1 group-focus-within:text-brand-orange transition-colors">
+                Identifiant Unique
+              </label>
+              <div className="relative">
+                <Mail className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-5 text-white/10 group-focus-within:text-brand-orange transition-all duration-500" />
+                <input
+                  name="email"
+                  type="text"
+                  inputMode="email"
+                  required
+                  autoCapitalize="none"
+                  autoComplete="username"
+                  spellCheck="false"
+                  suppressHydrationWarning
+                  className="w-full bg-transparent border-b border-white/10 py-4 pl-10 pr-4 outline-none focus:border-brand-orange text-white text-lg placeholder:text-white/5 transition-all"
+                  placeholder="Email ou Téléphone"
+                />
+                {/* Ligne d'animation sous le champ */}
+                <div className="absolute bottom-0 left-0 w-0 h-px bg-brand-orange group-focus-within:w-full transition-all duration-700" />
+              </div>
+            </div>
 
+            {/* Champ Mot de passe */}
+            <div className="relative group">
+              <div className="flex justify-between items-end mb-2">
+                <label className="text-[10px] font-black text-white/20 uppercase tracking-[0.3em] ml-1 group-focus-within:text-brand-orange transition-colors">
+                  Clé d'accès
+                </label>
+                <button type="button" className="text-[9px] font-bold text-white/30 hover:text-brand-orange uppercase tracking-widest transition-colors">
+                  Oubli ?
+                </button>
+              </div>
+              <div className="relative">
+                <Lock className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-5 text-white/10 group-focus-within:text-brand-orange transition-all duration-500" />
+                <input
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  required
+                  autoComplete="current-password"
+                  className="w-full bg-transparent border-b border-white/10 py-4 pl-10 pr-12 outline-none focus:border-brand-orange text-white text-lg placeholder:text-white/5 transition-all"
+                  placeholder="••••••••"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-0 top-1/2 -translate-y-1/2 text-white/10 hover:text-brand-orange transition-colors p-2"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+                <div className="absolute bottom-0 left-0 w-0 h-px bg-brand-orange group-focus-within:w-full transition-all duration-700" />
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Bouton de soumission "Hyper-Action" */}
         <button
           type="submit"
           disabled={isPending}
-          className="w-full py-4 bg-brand-orange hover:bg-brand-orange/90 text-white font-bold rounded-2xl shadow-xl shadow-brand-orange/20 transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-70"
+          className="relative w-full group overflow-hidden mt-8"
         >
-          {isPending ? (
-            <>
-              <Loader2 className="h-5 w-5 animate-spin" />
-              Identification...
-            </>
-          ) : (
-            "Se connecter"
-          )}
+          <div className="absolute inset-0 bg-brand-orange translate-y-[101%] group-hover:translate-y-0 transition-transform duration-500 ease-out" />
+          <div className="relative w-full h-[64px] border border-brand-orange flex items-center justify-center gap-4 text-brand-orange group-hover:text-white transition-colors duration-500">
+            {isPending ? (
+              <Loader2 className="h-6 w-6 animate-spin" />
+            ) : (
+              <>
+                <span className="font-black uppercase tracking-[0.3em] text-sm">
+                  {state?.requires2FA ? "Vérifier le code" : "Initialiser la session"}
+                </span>
+                <ArrowRight className="h-5 w-5 group-hover:translate-x-2 transition-transform" />
+              </>
+            )}
+          </div>
         </button>
-      </form>
 
-      <div className="mt-10 pt-6 border-t border-white/5 text-center">
-        <p className="text-[10px] text-white/30 font-black uppercase tracking-[0.2em]">
-          Système de Gestion ASIKA
-        </p>
-      </div>
+        {state?.requires2FA && (
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="w-full text-center text-[10px] font-black text-white/20 uppercase tracking-[0.2em] hover:text-white/60 transition-colors"
+          >
+            Retour à la connexion
+          </button>
+        )}
+      </form>
     </div>
   );
 }

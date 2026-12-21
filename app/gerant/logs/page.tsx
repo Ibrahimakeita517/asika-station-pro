@@ -14,17 +14,23 @@ import {
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
-export default async function StationLogsPage() {
+export default async function StationLogsPage({
+  searchParams
+}: {
+  searchParams: { all?: string }
+}) {
   const user = await getSessionUser();
 
   if (!user || user.role !== 'GERANT' || !user.stationId) {
     redirect('/login');
   }
 
-  const logs = await getStationLogs(user.stationId);
+  const showAll = searchParams.all === 'true';
+  const logs = await getStationLogs(user.stationId, showAll ? 100 : 20);
 
   const getIcon = (type: string) => {
     switch (type) {
@@ -113,11 +119,14 @@ export default async function StationLogsPage() {
           )}
         </div>
 
-        {logs.length > 0 && (
+        {logs.length > 0 && !showAll && (
           <div className="p-4 bg-slate-50/50 text-center border-t border-slate-50">
-            <button className="text-sm font-bold text-blue-600 hover:text-blue-700 transition-colors">
+            <Link
+              href="/gerant/logs?all=true"
+              className="text-sm font-bold text-blue-600 hover:text-blue-700 transition-colors inline-block"
+            >
               Voir l'historique complet
-            </button>
+            </Link>
           </div>
         )}
       </div>

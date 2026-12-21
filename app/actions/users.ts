@@ -25,7 +25,14 @@ export async function getPompistes(stationId: string) {
       ),
       orderBy: (users, { desc }) => [desc(users.createdAt)],
     });
-    return { success: true, data: pompistes };
+
+    // Sérialisation des dates pour Next.js 16
+    const serializedPompistes = pompistes.map(p => ({
+      ...p,
+      createdAt: p.createdAt.toISOString()
+    }));
+
+    return { success: true, data: serializedPompistes };
   } catch (error) {
     console.error("Error fetching pompistes:", error);
     return { success: false, error: "Erreur lors de la récupération des pompistes" };
@@ -153,9 +160,15 @@ export async function getControllerAccountSummary() {
 
   return {
     success: true as const,
-    plan: currentSubscription?.plan ?? null,
+    plan: currentSubscription?.plan ? {
+      ...currentSubscription.plan,
+      createdAt: currentSubscription.plan.createdAt.toISOString()
+    } : null,
     usedUsers: companyUsers.length,
-    users: companyUsers,
+    users: companyUsers.map(u => ({
+      ...u,
+      createdAt: u.createdAt.toISOString()
+    })),
     stations: companyStations,
   };
 }

@@ -31,75 +31,80 @@ export function AddSupplierModal({ companyId }: { companyId: string }) {
 
   return (
     <>
-      <Button onClick={() => setIsOpen(true)} className="bg-orange-600 hover:bg-orange-700">
-        <Plus className="mr-2 h-4 w-4" />
-        Nouveau Fournisseur
+      <Button
+        onClick={() => setIsOpen(true)}
+        className="h-12 bg-brand-black hover:bg-slate-800 text-white font-black rounded-2xl shadow-xl shadow-brand-black/20 transition-all flex items-center justify-center gap-2 px-6 group"
+      >
+        <Plus className="h-5 w-5 text-brand-orange group-hover:scale-110 transition-transform" />
+        <span className="text-xs uppercase tracking-widest">Nouveau Fournisseur</span>
       </Button>
 
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-200">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <h3 className="text-lg font-bold text-slate-900 flex items-center">
-                <UserPlus className="h-5 w-5 mr-2 text-orange-600" />
-                Nouveau Fournisseur
-              </h3>
-              <button onClick={() => setIsOpen(false)} className="text-slate-400 hover:text-slate-600 transition-colors">
-                <X className="h-6 w-6" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-brand-black/80 backdrop-blur-sm">
+          <div className="bg-white rounded-[2.5rem] shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-300">
+            <div className="px-8 py-6 border-b border-slate-50 flex items-center justify-between bg-slate-50/50">
+              <div>
+                <h3 className="text-xl font-black text-brand-black uppercase tracking-tighter">Nouveau Fournisseur</h3>
+                <p className="text-[10px] text-brand-orange font-black uppercase tracking-widest mt-1">Ajouter un partenaire</p>
+              </div>
+              <button onClick={() => setIsOpen(false)} className="h-10 w-10 rounded-xl bg-white border border-slate-100 flex items-center justify-center text-slate-400 hover:text-brand-orange transition-colors shadow-sm">
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="name" className="text-sm font-semibold text-slate-700">Nom du fournisseur</Label>
+            <form onSubmit={handleSubmit} className="p-8 space-y-6">
+              <div className="space-y-2">
+                <Label htmlFor="name" className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Nom du fournisseur</Label>
                 <Input
                   id="name"
                   name="name"
                   placeholder="ex: TotalEnergies, Vivo Energy..."
                   required
-                  className="rounded-lg focus:ring-orange-500/20 focus:border-orange-500"
+                  className="h-12 bg-slate-50 border-slate-100 rounded-xl px-4 font-bold text-brand-black focus:border-brand-orange outline-none transition-all"
                 />
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="phone" className="text-sm font-semibold text-slate-700">Téléphone</Label>
+              <div className="space-y-2">
+                <Label htmlFor="phone" className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Téléphone</Label>
                 <Input
                   id="phone"
                   name="phone"
                   type="tel"
                   placeholder="ex: 70000000"
-                  className="rounded-lg focus:ring-orange-500/20 focus:border-orange-500"
+                  className="h-12 bg-slate-50 border-slate-100 rounded-xl px-4 font-bold text-brand-black focus:border-brand-orange outline-none transition-all"
                 />
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-sm font-semibold text-slate-700">Email</Label>
+              <div className="space-y-2">
+                <Label htmlFor="email" className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Email</Label>
                 <Input
                   id="email"
                   name="email"
                   type="email"
                   placeholder="ex: contact@fournisseur.com"
-                  className="rounded-lg focus:ring-orange-500/20 focus:border-orange-500"
+                  className="h-12 bg-slate-50 border-slate-100 rounded-xl px-4 font-bold text-brand-black focus:border-brand-orange outline-none transition-all"
                 />
               </div>
 
-              <div className="pt-2 flex gap-3">
+              <div className="pt-4 flex gap-3">
                 <button
                   type="button"
                   onClick={() => setIsOpen(false)}
-                  className="flex-1 px-4 py-2 text-sm font-bold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors"
+                  className="flex-1 h-12 text-xs font-black text-slate-400 bg-slate-50 rounded-xl hover:bg-slate-100 transition-colors uppercase tracking-widest"
                 >
                   Annuler
                 </button>
                 <Button
                   type="submit"
-                  className="flex-[2] bg-orange-600 hover:bg-orange-700 shadow-md shadow-orange-500/20"
+                  className="flex-[2] h-12 bg-brand-black hover:bg-slate-800 text-white font-black rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 group"
                   disabled={isPending}
                 >
                   {isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <UserPlus className="mr-2 h-4 w-4" />
+                    <>
+                      <UserPlus className="h-4 w-4 text-brand-orange group-hover:scale-110 transition-transform" />
+                      <span className="text-xs uppercase tracking-widest">Enregistrer</span>
+                    </>
                   )}
-                  Enregistrer
                 </Button>
               </div>
             </form>

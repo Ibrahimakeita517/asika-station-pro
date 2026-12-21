@@ -172,10 +172,38 @@ export async function updatePdgCompanySettings(input: {
   }
 }
 
+export async function updateStation(stationId: string, data: { name: string; location: string }) {
+  const companyId = await requirePdgCompanyId();
+
+  try {
+    const [updated] = await db.update(stations)
+      .set({
+        name: data.name.trim(),
+        location: data.location.trim(),
+      })
+      .where(and(
+        eq(stations.id, stationId),
+        eq(stations.companyId, companyId)
+      ))
+      .returning();
+
+    if (!updated) {
+      return { success: false, error: "Station introuvable ou accès refusé." };
+    }
+
+    revalidatePath("/pdg/stations");
+    revalidatePath(`/pdg/stations/${stationId}`);
+    return { success: true };
+  } catch (error) {
+    console.error("Error updating station:", error);
+    return { success: false, error: "Erreur lors de la mise à jour de la station." };
+  }
+}
+
 export async function getPdgDashboardStats() {
   const companyId = await requirePdgCompanyId();
   try {
-    // 1. Chiffre d'Affaires Global (depuis les relevés d'index)
+    // 1. Chiffre d'Affaires Global (depuis les relevés d'index) - CA Théorique
     const salesRes = await db.select({
       totalAmount: sql<string>`sum(${meterReadings.amount})`,
       totalLiters: sql<string>`sum(${meterReadings.litersSold})`
@@ -185,28 +213,35 @@ export async function getPdgDashboardStats() {
       .innerJoin(stations, eq(shifts.stationId, stations.id))
       .where(eq(stations.companyId, companyId));
 
-    const totalAmount = parseFloat(salesRes[0]?.totalAmount || "0");
-    const totalLiters = parseFloat(salesRes[0]?.totalLiters || "0");
+    const totalTheoretical = parseFloat(salesRes[0]?.totalAmount || "0");
+    const totalVolume = parseFloat(salesRes[0]?.totalLiters || "0");
 
-    // 2. Écart Global (depuis les réceptions de cash)
-    const gapRes = await db.select({
-      totalGap: sql<string>`sum(${cashReceipts.gap})`
+    // 2. Écart Global et CA Réel (depuis les réceptions de cash)
+    const [gapRes] = await db.select({
+      totalGap: sql<string>`sum(${cashReceipts.gap})`,
+      totalReceived: sql<string>`sum(${cashReceipts.amountReceived})`,
+      totalExpectedOfReceived: sql<string>`sum(${cashReceipts.amountExpected})`
     })
       .from(cashReceipts)
       .innerJoin(shifts, eq(cashReceipts.shiftId, shifts.id))
       .innerJoin(stations, eq(shifts.stationId, stations.id))
       .where(eq(stations.companyId, companyId));
 
-    const totalGap = parseFloat(gapRes[0]?.totalGap || "0");
+    const totalGap = parseFloat(gapRes?.totalGap || "0");
+    const totalReceived = parseFloat(gapRes?.totalReceived || "0");
+    const totalExpectedOfReceived = parseFloat(gapRes?.totalExpectedOfReceived || "0");
 
-    // 3. Nombre de Stations
+    // 3. Calcul du reste à encaisser (Théorique - Ce qui a été traité en caisse)
+    const totalPending = Math.max(0, totalTheoretical - totalExpectedOfReceived);
+
+    // 4. Nombre de Stations
     const stationsRes = await db.select({
       count: sql<number>`count(*)`
     }).from(stations).where(eq(stations.companyId, companyId));
 
     const stationCount = Number(stationsRes[0]?.count || 0);
 
-    // 4. Dernières approbations en attente
+    // 5. Dernières approbations en attente
     const pendingApprovals = await db.query.approvalRequests.findMany({
       where: and(
         eq(approvalRequests.companyId, companyId),
@@ -220,14 +255,42 @@ export async function getPdgDashboardStats() {
       limit: 5
     });
 
+    // 6. Quotas et Budgets (Objectifs mensuels)
+    const currentMonth = new Date().getMonth() + 1;
+    const currentYear = new Date().getFullYear();
+    const budgets = await db.select({
+      category: stationBudgets.category,
+      totalPlanned: sql<string>`sum(${stationBudgets.amountPlanned})`
+    })
+      .from(stationBudgets)
+      .innerJoin(stations, eq(stationBudgets.stationId, stations.id))
+      .where(and(
+        eq(stations.companyId, companyId),
+        eq(stationBudgets.month, currentMonth),
+        eq(stationBudgets.year, currentYear)
+      ))
+      .groupBy(stationBudgets.category);
+
     return {
       stats: {
-        totalCA: totalAmount,
-        totalVolume: totalLiters,
+        totalCA: totalTheoretical,
+        totalReceived: totalReceived,
+        totalPending: totalPending,
+        totalVolume: totalVolume,
         totalGap: totalGap,
         activeStations: stationCount,
       },
-      pendingApprovals
+      pendingApprovals: pendingApprovals.map((app) => ({
+        ...app,
+        createdAt: app.createdAt.toISOString(),
+        decidedAt: app.decidedAt?.toISOString() || null,
+        station: app.station ? { ...app.station, createdAt: app.station.createdAt.toISOString() } : null,
+        requester: app.requester ? { ...app.requester, createdAt: app.requester.createdAt.toISOString() } : null,
+      })),
+      budgets: budgets.map(b => ({
+        category: b.category,
+        planned: parseFloat(b.totalPlanned)
+      }))
     };
   } catch (error) {
     console.error("Error fetching PDG dashboard stats:", error);
@@ -238,18 +301,57 @@ export async function getPdgDashboardStats() {
 export async function getStationsPerformance() {
   const companyId = await requirePdgCompanyId();
   try {
-    const results = await db.select({
+    const theoreticalRes = await db.select({
       id: stations.id,
       name: stations.name,
       location: stations.location,
-      salesToday: sql<string>`COALESCE(SUM(${meterReadings.amount}), 0)`,
-      litersToday: sql<string>`COALESCE(SUM(${meterReadings.litersSold}), 0)`,
+      totalTheoretical: sql<string>`COALESCE(SUM(${meterReadings.amount}), 0)`,
+      totalLiters: sql<string>`COALESCE(SUM(${meterReadings.litersSold}), 0)`,
     })
     .from(stations)
     .leftJoin(shifts, eq(stations.id, shifts.stationId))
     .leftJoin(meterReadings, eq(shifts.id, meterReadings.shiftId))
     .where(eq(stations.companyId, companyId))
     .groupBy(stations.id, stations.name, stations.location);
+
+    const receivedRes = await db.select({
+      id: stations.id,
+      totalReceived: sql<string>`COALESCE(SUM(${cashReceipts.amountReceived}), 0)`,
+      totalGap: sql<string>`COALESCE(SUM(${cashReceipts.gap}), 0)`,
+    })
+    .from(stations)
+    .leftJoin(shifts, eq(stations.id, shifts.stationId))
+    .leftJoin(cashReceipts, eq(shifts.id, cashReceipts.shiftId))
+    .where(eq(stations.companyId, companyId))
+    .groupBy(stations.id);
+
+    const expensesRes = await db.select({
+      id: stations.id,
+      totalExpenses: sql<string>`COALESCE(SUM(${expenses.amount}), 0)`,
+    })
+    .from(stations)
+    .leftJoin(expenses, eq(stations.id, expenses.stationId))
+    .where(eq(stations.companyId, companyId))
+    .groupBy(stations.id);
+
+    // Nouveau : Calcul des COGS (Coût des marchandises vendues) basés sur les livraisons
+    const cogsRes = await db.select({
+      id: stations.id,
+      totalCogs: sql<string>`COALESCE(SUM(${deliveries.quantityReceived} * ${deliveries.unitPrice}), 0)`,
+    })
+    .from(stations)
+    .leftJoin(deliveries, eq(stations.id, deliveries.stationId))
+    .where(eq(stations.companyId, companyId))
+    .groupBy(stations.id);
+
+    const anomaliesRes = await db.select({
+      id: stations.id,
+      count: sql<number>`count(${anomalies.id})`,
+    })
+    .from(stations)
+    .leftJoin(anomalies, and(eq(stations.id, anomalies.stationId), eq(anomalies.status, "NEW")))
+    .where(eq(stations.companyId, companyId))
+    .groupBy(stations.id);
 
     // Récupérer les gérants pour chaque station
     const stationManagers = await db.query.users.findMany({
@@ -259,22 +361,41 @@ export async function getStationsPerformance() {
     // Récupérer le niveau de stock moyen par station
     const tankStocks = await db.select({
       stationId: tanks.stationId,
-      avgStockPercent: sql<string>`AVG(current_stock / capacity * 100)`
+      avgStockPercent: sql<string>`AVG(CAST(current_stock AS NUMERIC) / CAST(capacity AS NUMERIC) * 100)`
     })
     .from(tanks)
     .innerJoin(stations, eq(tanks.stationId, stations.id))
     .where(eq(stations.companyId, companyId))
     .groupBy(tanks.stationId);
 
-    return results.map(s => {
-      const manager = stationManagers.find(m => m.stationId === s.id);
-      const stock = tankStocks.find(ts => ts.stationId === s.id);
+    return theoreticalRes.map(t => {
+      const r = receivedRes.find(res => res.id === t.id);
+      const e = expensesRes.find(res => res.id === t.id);
+      const c = cogsRes.find(res => res.id === t.id);
+      const a = anomaliesRes.find(res => res.id === t.id);
+      const manager = stationManagers.find(m => m.stationId === t.id);
+      const stock = tankStocks.find(ts => ts.stationId === t.id);
+
+      const theoreticalCA = parseFloat(t.totalTheoretical);
+      const totalExpenses = parseFloat(e?.totalExpenses || "0");
+      const totalCogs = parseFloat(c?.totalCogs || "0");
 
       return {
-        ...s,
+        id: t.id,
+        name: t.name,
+        location: t.location,
+        theoreticalCA,
+        receivedCA: parseFloat(r?.totalReceived || "0"),
+        gap: parseFloat(r?.totalGap || "0"),
+        expenses: totalExpenses,
+        cogs: totalCogs,
+        margin: theoreticalCA - totalExpenses - totalCogs,
+        litersSold: parseFloat(t.totalLiters),
+        unresolvedAnomalies: Number(a?.count || 0),
         managerName: manager?.name || "Non assigné",
+        manager: manager ? { ...manager, createdAt: manager.createdAt.toISOString() } : null,
         stockLevel: parseFloat(stock?.avgStockPercent || "0"),
-        status: "ACTIVE" // Par défaut pour l'instant
+        status: "ACTIVE"
       };
     });
   } catch (error) {
@@ -285,17 +406,25 @@ export async function getStationsPerformance() {
 
 export async function getPendingApprovals() {
   const companyId = await requirePdgCompanyId();
-  return await db.query.approvalRequests.findMany({
+  const results = await db.query.approvalRequests.findMany({
     where: and(
       eq(approvalRequests.companyId, companyId),
       eq(approvalRequests.status, "PENDING"),
     ),
     with: {
       station: true,
-      requester: true
+      requester: true,
     },
-    orderBy: [desc(approvalRequests.createdAt)]
+    orderBy: [desc(approvalRequests.createdAt)],
   });
+
+  return results.map((app) => ({
+    ...app,
+    createdAt: app.createdAt.toISOString(),
+    decidedAt: app.decidedAt?.toISOString() || null,
+    station: app.station ? { ...app.station, createdAt: app.station.createdAt.toISOString() } : null,
+    requester: app.requester ? { ...app.requester, createdAt: app.requester.createdAt.toISOString() } : null,
+  }));
 }
 
 export async function decideApproval(id: string, status: "APPROVED" | "REJECTED", note?: string) {
@@ -441,15 +570,25 @@ export async function getGlobalStockStatus() {
     });
 
     return {
-      stockSummary: stockRes.map(s => ({
+      stockSummary: stockRes.map((s) => ({
         type: s.fuelType,
         total: parseFloat(s.totalStock),
         capacity: parseFloat(s.totalCapacity),
         stations: s.stationCount,
-        status: (parseFloat(s.totalStock) / parseFloat(s.totalCapacity)) < 0.2 ? "LOW" : "OK"
+        status: parseFloat(s.totalStock) / parseFloat(s.totalCapacity) < 0.2 ? "LOW" : "OK",
       })),
-      recentDeliveries,
-      criticalAnomalies: anomaliesRes
+      recentDeliveries: recentDeliveries.map((d) => ({
+        ...d,
+        receivedAt: d.receivedAt.toISOString(),
+        station: d.station ? { ...d.station, createdAt: d.station.createdAt.toISOString() } : null,
+        supplier: d.supplier ? { ...d.supplier } : null,
+      })),
+      criticalAnomalies: anomaliesRes.map((a) => ({
+        ...a,
+        detectedAt: a.detectedAt.toISOString(),
+        resolvedAt: a.resolvedAt?.toISOString() || null,
+        station: a.station ? { ...a.station, createdAt: a.station.createdAt.toISOString() } : null,
+      })),
     };
   } catch (error) {
     console.error("Error fetching global stock:", error);
@@ -484,13 +623,17 @@ export async function getFinancesData() {
     const totalPlanned = parseFloat(allBudgets[0]?.totalPlanned || "0");
 
     return {
-      expenses: allExpenses,
+      expenses: allExpenses.map((exp) => ({
+        ...exp,
+        date: exp.date.toISOString(),
+        station: exp.station ? { ...exp.station, createdAt: exp.station.createdAt.toISOString() } : null,
+      })),
       stats: {
         totalExpenses,
         totalPlanned,
         remainingBudget: totalPlanned - totalExpenses,
-        pendingAmount: 0 // On pourrait calculer ça si on avait un statut sur les dépenses
-      }
+        pendingAmount: 0,
+      },
     };
   } catch (error) {
     console.error("Error fetching finances:", error);
@@ -576,16 +719,16 @@ export async function getGlobalTrends() {
     .orderBy(sql`DATE_TRUNC('day', ${meterReadings.createdAt})`);
 
     return {
-      daily: last30Days.map(d => ({
-        date: d.date,
+      daily: last30Days.map((d) => ({
+        date: d.date instanceof Date ? d.date.toISOString() : d.date,
         amount: parseFloat(d.amount),
-        liters: parseFloat(d.liters)
+        liters: parseFloat(d.liters),
       })),
-      byStation: stationTrends.map(s => ({
+      byStation: stationTrends.map((s) => ({
         station: s.stationName,
-        date: s.date,
-        amount: parseFloat(s.amount)
-      }))
+        date: s.date instanceof Date ? s.date.toISOString() : s.date,
+        amount: parseFloat(s.amount),
+      })),
     };
   } catch (error) {
     console.error("Error fetching global trends:", error);
@@ -652,31 +795,31 @@ export async function getPdgNotifications() {
     .limit(5);
 
     const notifications = [
-      ...lowStocks.map(s => ({
+      ...lowStocks.map((s) => ({
         id: `stock-${s.stationName}-${s.fuelType}-${Date.now()}`,
         type: "STOCK_LOW",
         title: "Stock Critique",
         message: `Niveau bas à ${s.stationName} (${s.fuelType}): ${parseFloat(s.currentStock).toLocaleString()}L restants.`,
         severity: "CRITICAL",
-        createdAt: new Date()
+        createdAt: new Date().toISOString(),
       })),
-      ...recentAnomalies.map(a => ({
+      ...recentAnomalies.map((a) => ({
         id: a.id,
         type: "ANOMALY",
         title: `Anomalie ${a.severity}`,
         message: `${a.station.name}: ${a.description}`,
         severity: a.severity,
-        createdAt: a.detectedAt
+        createdAt: a.detectedAt.toISOString(),
       })),
-      ...largeGaps.map(g => ({
+      ...largeGaps.map((g) => ({
         id: g.id,
         type: "CASH_GAP",
         title: "Écart de Caisse Important",
         message: `${g.stationName}: Écart de ${formatCompanyCurrency(g.gap, currencyConfig.currency, currencyConfig.rates)} détecté.`,
         severity: "HIGH",
-        createdAt: g.receivedAt
-      }))
-    ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        createdAt: g.receivedAt.toISOString(),
+      })),
+    ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
     return notifications;
   } catch (error) {
@@ -710,12 +853,17 @@ export async function getReportsData() {
       .where(eq(stations.companyId, companyId));
 
     return {
-      archivedReports: reports,
+      archivedReports: reports.map((r) => ({
+        ...r,
+        periodStart: r.periodStart.toISOString(),
+        periodEnd: r.periodEnd.toISOString(),
+        createdAt: r.createdAt.toISOString(),
+      })),
       globalPerformance: {
         sales: parseFloat(totalSales[0]?.value || "0"),
         expenses: parseFloat(totalExp[0]?.value || "0"),
-        margin: parseFloat(totalSales[0]?.value || "0") - parseFloat(totalExp[0]?.value || "0")
-      }
+        margin: parseFloat(totalSales[0]?.value || "0") - parseFloat(totalExp[0]?.value || "0"),
+      },
     };
   } catch (error) {
     console.error("Error fetching reports data:", error);
@@ -743,13 +891,17 @@ export async function getPersonnelData() {
     const pompistes = allUsers.filter(u => u.role === "POMPISTE").length;
 
     return {
-      users: allUsers,
+      users: allUsers.map((u) => ({
+        ...u,
+        createdAt: u.createdAt.toISOString(),
+        station: u.station ? { ...u.station, createdAt: u.station.createdAt.toISOString() } : null,
+      })),
       stats: {
         activeManagers,
         totalStations,
         controllers,
-        pompistes
-      }
+        pompistes,
+      },
     };
   } catch (error) {
     console.error("Error fetching personnel data:", error);
@@ -757,7 +909,7 @@ export async function getPersonnelData() {
   }
 }
 
-export async function getStationDetailsForPdg(stationId: string) {
+export async function getStationDetailsForPdg(stationId: string, periodDays: number = 30) {
   const companyId = await requirePdgCompanyId();
   try {
     // 1. Infos de base de la station
@@ -770,6 +922,8 @@ export async function getStationDetailsForPdg(stationId: string) {
 
     if (!station) return null;
 
+    const periodInterval = `${periodDays} days`;
+
     // 2. Statistiques de ventes (CA et Volume)
     const salesRes = await db.select({
       totalAmount: sql<string>`sum(${meterReadings.amount})`,
@@ -777,7 +931,10 @@ export async function getStationDetailsForPdg(stationId: string) {
     })
     .from(meterReadings)
     .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
-    .where(eq(shifts.stationId, stationId));
+    .where(and(
+      eq(shifts.stationId, stationId),
+      sql`${meterReadings.createdAt} > NOW() - CAST(${periodInterval} AS INTERVAL)`
+    ));
 
     // 3. Anomalies non résolues
     const unresolvedAnomalies = await db.select({
@@ -791,7 +948,6 @@ export async function getStationDetailsForPdg(stationId: string) {
     ));
 
     // 4. Effectif (Gérant et Pompistes)
-    // On récupère ceux de la station + les gérants de la compagnie qui pourraient superviser
     const staff = await db.query.users.findMany({
       where: and(
         eq(users.companyId, companyId),
@@ -807,7 +963,7 @@ export async function getStationDetailsForPdg(stationId: string) {
       where: eq(tanks.stationId, stationId),
     });
 
-    // 6. Performance Quotidienne (30 derniers jours)
+    // 6. Performance Quotidienne (période choisie)
     const dailyPerformance = await db.select({
       date: sql<string>`DATE_TRUNC('day', ${meterReadings.createdAt})`,
       amount: sql<string>`SUM(${meterReadings.amount})`,
@@ -817,7 +973,7 @@ export async function getStationDetailsForPdg(stationId: string) {
     .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
     .where(and(
       eq(shifts.stationId, stationId),
-      sql`${meterReadings.createdAt} > NOW() - INTERVAL '30 days'`
+      sql`${meterReadings.createdAt} > NOW() - CAST(${periodInterval} AS INTERVAL)`
     ))
     .groupBy(sql`DATE_TRUNC('day', ${meterReadings.createdAt})`)
     .orderBy(sql`DATE_TRUNC('day', ${meterReadings.createdAt})`);
@@ -852,47 +1008,107 @@ export async function getStationDetailsForPdg(stationId: string) {
     });
 
     return {
-      station,
+      station: {
+        ...station,
+        createdAt: station.createdAt.toISOString(),
+      },
       stats: {
         totalCA: parseFloat(salesRes[0]?.totalAmount || "0"),
         totalVolume: parseFloat(salesRes[0]?.totalLiters || "0"),
         unresolvedAnomalies: Number(unresolvedAnomalies[0]?.count || 0),
-        staffCount: staff.length
+        staffCount: staff.length,
       },
-      staff,
-      tanks: stationTanks,
-      performance: dailyPerformance.map(d => ({
-        date: d.date,
+      staff: staff.map((s) => ({
+        ...s,
+        createdAt: s.createdAt.toISOString(),
+      })),
+      tanks: stationTanks.map((t) => ({
+        ...t,
+        lastInventoryDate: t.lastInventoryDate?.toISOString() || null,
+      })),
+      performance: dailyPerformance.map((d) => ({
+        date: d.date instanceof Date ? d.date.toISOString() : d.date,
         amount: parseFloat(d.amount),
-        liters: parseFloat(d.liters)
+        liters: parseFloat(d.liters),
       })),
       activities: [
-        ...recentShifts.map(s => ({
+        ...recentShifts.map((s) => ({
           type: "SHIFT",
-          title: `Clôture de shift - ${s.pompiste?.name || 'Pompiste'}`,
-          time: s.endTime,
+          title: `Clôture de shift - ${s.pompiste?.name || "Pompiste"}`,
+          time: s.endTime?.toISOString() || null,
           detail: `Montant: ${parseFloat(s.totalAmountCalculated || "0").toLocaleString()} FCFA`,
-          status: "success"
+          status: "success",
         })),
-        ...recentDeliveries.map(d => ({
+        ...recentDeliveries.map((d) => ({
           type: "DELIVERY",
-          title: `Réception carburant (${(d as any).tank?.fuelType || '?'})`,
-          time: d.receivedAt,
+          title: `Réception carburant (${(d as any).tank?.fuelType || "?"})`,
+          time: d.receivedAt.toISOString(),
           detail: `${d.quantityReceived}L dépotés`,
-          status: "info"
+          status: "info",
         })),
-        ...recentStationAnomalies.map(a => ({
+        ...recentStationAnomalies.map((a) => ({
           type: "ANOMALY",
           title: `Anomalie ${a.type}`,
-          time: a.detectedAt,
+          time: a.detectedAt.toISOString(),
           detail: a.description,
-          status: a.severity === 'CRITICAL' || a.severity === 'HIGH' ? "warning" : "info"
-        }))
-      ].sort((a, b) => new Date(b.time || 0).getTime() - new Date(a.time || 0).getTime()).slice(0, 10)
+          status: a.severity === "CRITICAL" || a.severity === "HIGH" ? "warning" : "info",
+        })),
+      ]
+        .sort((a, b) => new Date(b.time || 0).getTime() - new Date(a.time || 0).getTime())
+        .slice(0, 10),
     };
   } catch (error) {
     console.error("Error fetching station details:", error);
     throw new Error("Failed to fetch station details");
+  }
+}
+
+export async function getGlobalPerformanceTrend() {
+  const companyId = await requirePdgCompanyId();
+  try {
+    const now = new Date();
+    const firstDayCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const firstDayLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const lastDayLastMonth = new Date(now.getFullYear(), now.getMonth(), 0);
+
+    // Ventes mois en cours
+    const currentMonthSales = await db.select({
+      total: sql<string>`sum(${meterReadings.amount})`
+    })
+      .from(meterReadings)
+      .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
+      .innerJoin(stations, eq(shifts.stationId, stations.id))
+      .where(and(
+        eq(stations.companyId, companyId),
+        sql`${meterReadings.createdAt} >= ${firstDayCurrentMonth}`
+      ));
+
+    // Ventes mois précédent
+    const lastMonthSales = await db.select({
+      total: sql<string>`sum(${meterReadings.amount})`
+    })
+      .from(meterReadings)
+      .innerJoin(shifts, eq(meterReadings.shiftId, shifts.id))
+      .innerJoin(stations, eq(shifts.stationId, stations.id))
+      .where(and(
+        eq(stations.companyId, companyId),
+        sql`${meterReadings.createdAt} >= ${firstDayLastMonth}`,
+        sql`${meterReadings.createdAt} <= ${lastDayLastMonth}`
+      ));
+
+    const current = parseFloat(currentMonthSales[0]?.total || "0");
+    const last = parseFloat(lastMonthSales[0]?.total || "0");
+
+    if (last === 0) return { trend: current > 0 ? "100" : "0", isUp: true };
+
+    const diff = ((current - last) / last) * 100;
+    return {
+      trend: Math.abs(diff).toFixed(1),
+      isUp: diff >= 0
+    };
+  } catch (error) {
+    console.error("Error calculating performance trend:", error);
+    return { trend: "0", isUp: true };
   }
 }
 

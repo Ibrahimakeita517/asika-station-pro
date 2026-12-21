@@ -25,6 +25,180 @@ import { isCompanyStatusAccessible } from "@/lib/tenant-policy";
 
 const requirePlatformAdmin = requirePlatformAdminContext;
 
+export async function createPlatformAdmin(data: {
+  name: string;
+  email: string;
+  role: "ADMIN" | "SUPERADMIN";
+  password: string;
+  permissions: string[];
+}) {
+  const admin = await requirePlatformAdmin();
+
+  // Seul un SUPERADMIN peut créer un autre SUPERADMIN
+  if (data.role === "SUPERADMIN" && admin.role !== "SUPERADMIN") {
+    throw new Error("Seul un Super Administrateur peut créer un autre Super Administrateur.");
+  }
+
+  const email = data.email.toLowerCase().trim();
+  const existing = await db.query.users.findFirst({
+    where: eq(users.email, email)
+  });
+
+  if (existing) {
+    throw new Error("Cet email est déjà utilisé.");
+  }
+
+  const userId = `admin_${randomUUID()}`;
+  await db.transaction(async (tx) => {
+    await tx.insert(users).values({
+      id: userId,
+      name: data.name,
+      email: email,
+      password: hashPassword(data.password),
+      role: data.role,
+      permissions: JSON.stringify(data.permissions),
+      status: "ACTIVE",
+    });
+
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "PLATFORM_ADMIN_CREATED",
+      entityType: "USER",
+      entityId: userId,
+      newValue: JSON.stringify({ name: data.name, email, role: data.role }),
+    });
+  });
+
+  revalidatePath("/superadmin/admins");
+  return { success: true };
+}
+
+export async function updatePlatformAdmin(userId: string, data: {
+  name: string;
+  email: string;
+  role: "ADMIN" | "SUPERADMIN";
+  password?: string;
+  permissions: string[];
+}) {
+  const admin = await requirePlatformAdmin();
+
+  // Seul un SUPERADMIN peut promouvoir/modifier un autre SUPERADMIN
+  if (data.role === "SUPERADMIN" && admin.role !== "SUPERADMIN") {
+    throw new Error("Seul un Super Administrateur peut gérer un autre Super Administrateur.");
+  }
+
+  const email = data.email.toLowerCase().trim();
+
+  // Vérifier si l'email est déjà pris par un AUTRE utilisateur
+  const existing = await db.query.users.findFirst({
+    where: and(eq(users.email, email), sql`${users.id} != ${userId}`)
+  });
+
+  if (existing) {
+    throw new Error("Cet email est déjà utilisé par un autre compte.");
+  }
+
+  const oldUser = await db.query.users.findFirst({
+    where: eq(users.id, userId)
+  });
+  if (!oldUser) throw new Error("Utilisateur introuvable");
+
+  const updateData: any = {
+    name: data.name,
+    email: email,
+    role: data.role,
+    permissions: JSON.stringify(data.permissions),
+  };
+
+  if (data.password && data.password.trim().length > 0) {
+    updateData.password = hashPassword(data.password);
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.update(users)
+      .set(updateData)
+      .where(eq(users.id, userId));
+
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "PLATFORM_ADMIN_UPDATED",
+      entityType: "USER",
+      entityId: userId,
+      oldValue: JSON.stringify({
+        name: oldUser.name,
+        email: oldUser.email,
+        role: oldUser.role,
+        permissions: oldUser.permissions
+      }),
+      newValue: JSON.stringify({
+        name: data.name,
+        email: email,
+        role: data.role,
+        permissions: updateData.permissions
+      }),
+    });
+  });
+
+  revalidatePath("/superadmin/admins");
+  return { success: true };
+}
+
+export async function updateUserStatus(userId: string, status: "ACTIVE" | "INACTIVE") {
+  const admin = await requirePlatformAdmin();
+  if (!["ACTIVE", "INACTIVE"].includes(status)) throw new Error("Statut invalide");
+
+  const oldUser = await db.query.users.findFirst({
+    where: eq(users.id, userId),
+    columns: { status: true }
+  });
+
+  await db.transaction(async (tx) => {
+    await tx.update(users)
+      .set({ status })
+      .where(eq(users.id, userId));
+
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "PLATFORM_USER_STATUS_UPDATED",
+      entityType: "USER",
+      entityId: userId,
+      oldValue: JSON.stringify({ status: oldUser?.status }),
+      newValue: JSON.stringify({ status }),
+    });
+  });
+
+  revalidatePath("/superadmin/admins");
+  return { success: true };
+}
+
+export async function deleteUser(userId: string) {
+  const admin = await requirePlatformAdmin();
+
+  // Sécurité : Un admin ne peut pas se supprimer lui-même
+  if (admin.id === userId) {
+    throw new Error("Vous ne pouvez pas supprimer votre propre compte.");
+  }
+
+  const oldUser = await db.query.users.findFirst({
+    where: eq(users.id, userId)
+  });
+
+  await db.transaction(async (tx) => {
+    await tx.delete(users).where(eq(users.id, userId));
+
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "PLATFORM_USER_DELETED",
+      entityType: "USER",
+      entityId: userId,
+      oldValue: JSON.stringify(oldUser ? { name: oldUser.name, email: oldUser.email, role: oldUser.role } : null),
+    });
+  });
+
+  revalidatePath("/superadmin/admins");
+  return { success: true };
+}
+
 export async function getSuperAdminStats(year = new Date().getFullYear()) {
   await requirePlatformAdmin();
 
@@ -111,7 +285,15 @@ export async function getSuperAdminStats(year = new Date().getFullYear()) {
     activeSubscriptions: activeSubscriptions.value,
     totalRevenue: totalRevenueResult.value || "0",
     pendingPayments: pendingPaymentsCount.value,
-    recentPayments,
+    recentPayments: recentPayments.map(p => ({
+      ...p,
+      paymentDate: p.paymentDate.toISOString(),
+      verifiedAt: p.verifiedAt?.toISOString() || null,
+      company: p.company ? {
+        ...p.company,
+        createdAt: p.company.createdAt.toISOString()
+      } : null
+    })),
     planDistribution: plans.map(p => ({
       label: p.name,
       count: Number(p.count),
@@ -149,7 +331,7 @@ export async function getPlatformHealth() {
   return {
     databaseLatencyMs,
     blockedLoginsLast24Hours: blockedLogins.value,
-    latestBackupAt: latestBackup?.createdAt ?? null,
+    latestBackupAt: latestBackup?.createdAt?.toISOString() ?? null,
   };
 }
 
@@ -175,7 +357,21 @@ export async function getCompanyById(id: string) {
 
   return {
     ...company,
-    currentSubscription
+    createdAt: company.createdAt.toISOString(),
+    subscriptions: company.subscriptions.map(s => ({
+      ...s,
+      startDate: s.startDate.toISOString(),
+      endDate: s.endDate.toISOString(),
+      createdAt: s.createdAt.toISOString()
+    })),
+    stations: company.stations.map(s => ({ ...s, createdAt: s.createdAt.toISOString() })),
+    users: company.users.map(u => ({ ...u, createdAt: u.createdAt.toISOString() })),
+    currentSubscription: currentSubscription ? {
+      ...currentSubscription,
+      startDate: currentSubscription.startDate.toISOString(),
+      endDate: currentSubscription.endDate.toISOString(),
+      createdAt: currentSubscription.createdAt.toISOString()
+    } : null
   };
 }
 
@@ -204,7 +400,11 @@ export async function getCompanyPaymentHistory(companyId: string) {
   .orderBy(sql`MIN(${subscriptionPayments.paymentDate})`);
 
   return {
-    payments,
+    payments: payments.map(p => ({
+      ...p,
+      paymentDate: p.paymentDate.toISOString(),
+      verifiedAt: p.verifiedAt?.toISOString() || null,
+    })),
     chartData: monthlyStats.map(s => ({
       month: s.month,
       amount: Number(s.total || 0),
@@ -250,7 +450,7 @@ export async function getCompaniesList() {
     orderBy: [desc(companies.createdAt)],
   });
 
-  // Manually count stations and users for each company as Drizzle relations might not be fully configured for these counts in a simple query
+  // Manually count stations and users for each company
   const results = await Promise.all(data.map(async (company) => {
     const [stationsCount] = await db.select({ value: count() }).from(stations).where(eq(stations.companyId, company.id));
     const [usersCount] = await db.select({ value: count() }).from(users).where(eq(users.companyId, company.id));
@@ -266,9 +466,15 @@ export async function getCompaniesList() {
 
     return {
       ...company,
+      createdAt: company.createdAt.toISOString(),
       stationsCount: stationsCount.value,
       usersCount: usersCount.value,
-      currentSubscription: currentSub
+      currentSubscription: currentSub ? {
+        ...currentSub,
+        startDate: currentSub.startDate.toISOString(),
+        endDate: currentSub.endDate.toISOString(),
+        createdAt: currentSub.createdAt.toISOString(),
+      } : null
     };
   }));
 
@@ -291,7 +497,7 @@ export async function getCompanyPdgUsers(companyId: string) {
     .limit(1);
   if (!company) throw new Error("Entreprise introuvable.");
 
-  return db.query.users.findMany({
+  const pdgUsers = await db.query.users.findMany({
     where: and(
       eq(users.companyId, companyId),
       eq(users.role, "PDG"),
@@ -301,9 +507,15 @@ export async function getCompanyPdgUsers(companyId: string) {
       name: true,
       phone: true,
       status: true,
+      createdAt: true,
     },
     orderBy: [desc(users.createdAt)],
   });
+
+  return pdgUsers.map(u => ({
+    ...u,
+    createdAt: u.createdAt.toISOString()
+  }));
 }
 
 export async function createCompanyPdgAccount(data: {
@@ -401,7 +613,13 @@ export async function createCompanyPdgAccount(data: {
     });
 
     if (result.success) revalidatePath("/superadmin/companies");
-    return result;
+    return {
+      ...result,
+      user: result.user ? {
+        ...result.user,
+        createdAt: new Date().toISOString() // Or fetch if needed, but it's a new user
+      } : undefined
+    };
   } catch (error) {
     console.error("Error creating company PDG account:", error);
     return { success: false as const, error: "Une erreur est survenue pendant la création du compte PDG." };
@@ -409,47 +627,94 @@ export async function createCompanyPdgAccount(data: {
 }
 
 export async function createCompany(data: { name: string; email?: string; phone?: string; address?: string; nif?: string }) {
-  await requirePlatformAdmin();
+  const admin = await requirePlatformAdmin();
   const name = data?.name?.trim();
   if (!name) throw new Error("Le nom de l'entreprise est obligatoire.");
-  const [newCompany] = await db.insert(companies).values({
-    name,
-    email: data.email,
-    phone: data.phone,
-    address: data.address,
-    nif: data.nif,
-    status: "TRIAL",
-  }).returning();
-  return newCompany;
+
+  const result = await db.transaction(async (tx) => {
+    const [newCompany] = await tx.insert(companies).values({
+      name,
+      email: data.email,
+      phone: data.phone,
+      address: data.address,
+      nif: data.nif,
+      status: "TRIAL",
+    }).returning();
+
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "COMPANY_CREATED",
+      entityType: "COMPANY",
+      entityId: newCompany.id,
+      newValue: JSON.stringify(newCompany),
+    });
+
+    return newCompany;
+  });
+
+  revalidatePath("/superadmin/companies");
+  return {
+    ...result,
+    createdAt: result.createdAt.toISOString()
+  };
 }
 
 export async function updateCompanyStatus(
   companyId: string,
   status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "ARCHIVED",
 ) {
-  await requirePlatformAdmin();
+  const admin = await requirePlatformAdmin();
   if (!["TRIAL", "ACTIVE", "SUSPENDED", "EXPIRED", "ARCHIVED"].includes(status)) {
     throw new Error("Statut d'entreprise invalide.");
   }
-  return await db.update(companies)
-    .set({ status })
-    .where(eq(companies.id, companyId))
-    .returning();
+
+  const oldCompany = await db.query.companies.findFirst({
+    where: eq(companies.id, companyId),
+    columns: { status: true }
+  });
+
+  const result = await db.transaction(async (tx) => {
+    const updated = await tx.update(companies)
+      .set({ status })
+      .where(eq(companies.id, companyId))
+      .returning();
+
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "COMPANY_STATUS_UPDATED",
+      entityType: "COMPANY",
+      entityId: companyId,
+      oldValue: JSON.stringify({ status: oldCompany?.status }),
+      newValue: JSON.stringify({ status }),
+    });
+
+    return updated;
+  });
+
+  revalidatePath("/superadmin/companies");
+  revalidatePath(`/superadmin/companies/${companyId}`);
+
+  return result.map(c => ({
+    ...c,
+    createdAt: c.createdAt.toISOString()
+  }));
 }
 
 export async function getSubscriptionPlans() {
   await requirePlatformAdmin();
-  return await db.query.subscriptionPlans.findMany({
+  const plans = await db.query.subscriptionPlans.findMany({
     orderBy: [desc(subscriptionPlans.price)],
   });
+  return plans.map(p => ({ ...p, createdAt: p.createdAt.toISOString() }));
 }
 
 export async function getActiveSubscriptionPlans() {
   await requirePlatformAdmin();
-  return await db.query.subscriptionPlans.findMany({
+  const plans = await db.query.subscriptionPlans.findMany({
     where: eq(subscriptionPlans.status, "ACTIVE"),
     orderBy: [desc(subscriptionPlans.price)],
   });
+  return plans.map(p => ({ ...p, createdAt: p.createdAt.toISOString() }));
 }
 
 type SubscriptionPlanInput = {
@@ -521,40 +786,85 @@ function validateSubscriptionPlanId(planId: string) {
 }
 
 export async function createSubscriptionPlan(data: SubscriptionPlanInput) {
-  await requirePlatformAdmin();
+  const admin = await requirePlatformAdmin();
   const plan = validateSubscriptionPlanInput(data);
-  return await db.insert(subscriptionPlans).values({
-    ...plan,
-    price: String(plan.price),
-    description: plan.description || null,
-    features: plan.features || null,
-  }).returning();
-}
 
-export async function updateSubscriptionPlan(planId: string, data: SubscriptionPlanInput) {
-  await requirePlatformAdmin();
-  validateSubscriptionPlanId(planId);
-  const plan = validateSubscriptionPlanInput(data);
-  const updatedPlans = await db.update(subscriptionPlans)
-    .set({
+  const result = await db.transaction(async (tx) => {
+    const [newPlan] = await tx.insert(subscriptionPlans).values({
       ...plan,
       price: String(plan.price),
       description: plan.description || null,
       features: plan.features || null,
-    })
-    .where(eq(subscriptionPlans.id, planId))
-    .returning();
+    }).returning();
 
-  if (updatedPlans.length === 0) {
-    throw new Error("Cette formule n'existe plus.");
-  }
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "SUBSCRIPTION_PLAN_CREATED",
+      entityType: "SUBSCRIPTION_PLAN",
+      entityId: newPlan.id,
+      newValue: JSON.stringify(newPlan),
+    });
 
-  return updatedPlans;
+    return newPlan;
+  });
+
+  revalidatePath("/superadmin/plans");
+  return {
+    ...result,
+    createdAt: result.createdAt.toISOString()
+  };
+}
+
+export async function updateSubscriptionPlan(planId: string, data: SubscriptionPlanInput) {
+  const admin = await requirePlatformAdmin();
+  validateSubscriptionPlanId(planId);
+  const plan = validateSubscriptionPlanInput(data);
+
+  const oldPlan = await db.query.subscriptionPlans.findFirst({
+    where: eq(subscriptionPlans.id, planId)
+  });
+
+  const result = await db.transaction(async (tx) => {
+    const updatedPlans = await tx.update(subscriptionPlans)
+      .set({
+        ...plan,
+        price: String(plan.price),
+        description: plan.description || null,
+        features: plan.features || null,
+      })
+      .where(eq(subscriptionPlans.id, planId))
+      .returning();
+
+    if (updatedPlans.length === 0) {
+      throw new Error("Cette formule n'existe plus.");
+    }
+
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "SUBSCRIPTION_PLAN_UPDATED",
+      entityType: "SUBSCRIPTION_PLAN",
+      entityId: planId,
+      oldValue: JSON.stringify(oldPlan),
+      newValue: JSON.stringify(updatedPlans[0]),
+    });
+
+    return updatedPlans[0];
+  });
+
+  revalidatePath("/superadmin/plans");
+  return {
+    ...result,
+    createdAt: result.createdAt.toISOString()
+  };
 }
 
 export async function deleteSubscriptionPlan(planId: string) {
-  await requirePlatformAdmin();
+  const admin = await requirePlatformAdmin();
   validateSubscriptionPlanId(planId);
+
+  const oldPlan = await db.query.subscriptionPlans.findFirst({
+    where: eq(subscriptionPlans.id, planId)
+  });
 
   const [existingSubscription] = await db.select({ id: subscriptions.id })
     .from(subscriptions)
@@ -564,13 +874,25 @@ export async function deleteSubscriptionPlan(planId: string) {
     throw new Error("Cette formule est utilisée par un abonnement. Désactivez-la depuis Modifier pour conserver l'historique.");
   }
 
-  const deletedPlans = await db.delete(subscriptionPlans)
-    .where(eq(subscriptionPlans.id, planId))
-    .returning({ id: subscriptionPlans.id });
-  if (deletedPlans.length === 0) {
-    throw new Error("Cette formule n'existe plus.");
-  }
+  await db.transaction(async (tx) => {
+    const deletedPlans = await tx.delete(subscriptionPlans)
+      .where(eq(subscriptionPlans.id, planId))
+      .returning({ id: subscriptionPlans.id });
 
+    if (deletedPlans.length === 0) {
+      throw new Error("Cette formule n'existe plus.");
+    }
+
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "SUBSCRIPTION_PLAN_DELETED",
+      entityType: "SUBSCRIPTION_PLAN",
+      entityId: planId,
+      oldValue: JSON.stringify(oldPlan),
+    });
+  });
+
+  revalidatePath("/superadmin/plans");
   return { success: true };
 }
 
@@ -583,7 +905,7 @@ export async function getPayments(filter?: {
     throw new Error("Filtre de paiement invalide.");
   }
 
-  return db.query.subscriptionPayments.findMany({
+  const payments = await db.query.subscriptionPayments.findMany({
     where: filter?.status
       ? eq(subscriptionPayments.status, filter.status)
       : undefined,
@@ -592,6 +914,13 @@ export async function getPayments(filter?: {
     },
     orderBy: [desc(subscriptionPayments.paymentDate)],
   });
+
+  return payments.map(p => ({
+    ...p,
+    paymentDate: p.paymentDate.toISOString(),
+    verifiedAt: p.verifiedAt?.toISOString() || null,
+    company: p.company ? { ...p.company, createdAt: p.company.createdAt.toISOString() } : null
+  }));
 }
 
 export async function confirmPayment(paymentId: string, _adminId: string, notes?: string) {
@@ -979,29 +1308,57 @@ export async function onboardCompany(data: {
 
 export async function getSupportTickets() {
   await requirePlatformAdmin();
-  return await db.query.supportTickets.findMany({
+  const tickets = await db.query.supportTickets.findMany({
     with: {
       company: true,
       user: true,
     },
     orderBy: [desc(supportTickets.createdAt)],
   });
+
+  return tickets.map(t => ({
+    ...t,
+    createdAt: t.createdAt.toISOString(),
+    updatedAt: t.updatedAt.toISOString(),
+    company: t.company ? { ...t.company, createdAt: t.company.createdAt.toISOString() } : null,
+    user: t.user ? { ...t.user, createdAt: t.user.createdAt.toISOString() } : null
+  }));
 }
 
 export async function updateTicketStatus(ticketId: string, status: any) {
-  await requirePlatformAdmin();
+  const admin = await requirePlatformAdmin();
   if (!["NEW", "IN_PROGRESS", "WAITING_RESPONSE", "RESOLVED", "CLOSED"].includes(status)) {
     throw new Error("Statut de ticket invalide.");
   }
-  return await db.update(supportTickets)
-    .set({ status, updatedAt: new Date() })
-    .where(eq(supportTickets.id, ticketId))
-    .returning();
+
+  const result = await db.transaction(async (tx) => {
+    const updated = await tx.update(supportTickets)
+      .set({ status, updatedAt: new Date() })
+      .where(eq(supportTickets.id, ticketId))
+      .returning();
+
+    await tx.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "SUPPORT_TICKET_STATUS_UPDATED",
+      entityType: "SUPPORT_TICKET",
+      entityId: ticketId,
+      newValue: JSON.stringify({ status }),
+    });
+
+    return updated;
+  });
+
+  revalidatePath("/superadmin/support");
+  return result.map(t => ({
+    ...t,
+    createdAt: t.createdAt.toISOString(),
+    updatedAt: t.updatedAt.toISOString(),
+  }));
 }
 
 export async function getInvoices() {
   await requirePlatformAdmin();
-  return await db.query.invoices.findMany({
+  const data = await db.query.invoices.findMany({
     with: {
       company: true,
       subscription: {
@@ -1012,6 +1369,19 @@ export async function getInvoices() {
     },
     orderBy: [desc(invoices.issueDate)],
   });
+
+  return data.map(inv => ({
+    ...inv,
+    issueDate: inv.issueDate.toISOString(),
+    dueDate: inv.dueDate?.toISOString() || null,
+    company: inv.company ? { ...inv.company, createdAt: inv.company.createdAt.toISOString() } : null,
+    subscription: inv.subscription ? {
+      ...inv.subscription,
+      startDate: inv.subscription.startDate.toISOString(),
+      endDate: inv.subscription.endDate.toISOString(),
+      createdAt: inv.subscription.createdAt.toISOString(),
+    } : null
+  }));
 }
 
 export async function getAuditLogs() {
@@ -1033,10 +1403,12 @@ export async function getAuditLogs() {
   return [
     ...auditLogs.map((log) => ({
       ...log,
+      createdAt: log.createdAt.toISOString(),
       user: log.user ? { name: log.user.name } : null,
     })),
     ...securityEvents.map((event) => ({
       ...event,
+      createdAt: event.createdAt.toISOString(),
       action: event.eventType,
       entityType: "AUTHENTICATION",
       entityId: null,
@@ -1045,7 +1417,7 @@ export async function getAuditLogs() {
       user: { name: event.identifier || "Identifiant non fourni" },
     })),
   ]
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 100);
 }
 
@@ -1060,7 +1432,12 @@ export async function getAllPlatformUsers() {
       },
       orderBy: [desc(users.createdAt)]
     });
-    return allUsers;
+    return allUsers.map(u => ({
+      ...u,
+      createdAt: u.createdAt.toISOString(),
+      company: u.company ? { ...u.company, createdAt: u.company.createdAt.toISOString() } : null,
+      station: u.station ? { ...u.station, createdAt: u.station.createdAt.toISOString() } : null
+    }));
   } catch (error) {
     console.error("Error fetching all platform users:", error);
     return [];
@@ -1082,6 +1459,8 @@ export async function getStationsList() {
 
     return {
       ...station,
+      createdAt: station.createdAt.toISOString(),
+      company: station.company ? { ...station.company, createdAt: station.company.createdAt.toISOString() } : null,
       pumpsCount: pumpsCount.value,
       usersCount: usersCount.value,
     };
@@ -1099,8 +1478,13 @@ export async function logPlatformAction(data: {
   newValue?: string;
 }) {
   const admin = await requirePlatformAdmin();
-  return await db.insert(platformAuditLogs).values({
+  const [log] = await db.insert(platformAuditLogs).values({
     ...data,
     userId: admin.id,
   }).returning();
+
+  return {
+    ...log,
+    createdAt: log.createdAt.toISOString()
+  };
 }

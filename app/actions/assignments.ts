@@ -117,9 +117,110 @@ export async function openShift(formData: FormData) {
 
     revalidatePath("/gerant/assignments");
     revalidatePath("/gerant/services");
-    return { success: true, data: newShift };
+    revalidatePath("/dashboard");
+    revalidatePath("/");
+
+    return {
+      success: true,
+      data: {
+        ...newShift,
+        startTime: newShift.startTime.toISOString(),
+        endTime: newShift.endTime?.toISOString() || null,
+      }
+    };
   } catch (error) {
     console.error("Error opening shift:", error);
     return { success: false, error: "Erreur lors de l'ouverture du service" };
+  }
+}
+
+export async function getAssignmentDashboardData(stationId: string) {
+  try {
+    await requireTenantStation(
+      ["GERANT"],
+      stationId,
+      "Vous n'êtes pas autorisé à consulter cette station.",
+    );
+
+    const [pumpsWithNozzles, activeShifts, pompistes, pendingHandovers] = await Promise.all([
+      db.query.pumps.findMany({
+        where: eq(pumps.stationId, stationId),
+        with: { nozzles: true }
+      }),
+      db.query.shifts.findMany({
+        where: and(eq(shifts.stationId, stationId), eq(shifts.status, "OPEN")),
+        with: { pompiste: true }
+      }),
+      db.query.users.findMany({
+        where: and(
+          eq(users.stationId, stationId),
+          eq(users.role, "POMPISTE"),
+          eq(users.status, "ACTIVE")
+        )
+      }),
+      db.query.handovers.findMany({
+        where: eq(handovers.status, "PENDING"),
+        with: {
+          outgoingShift: {
+            with: {
+              pompiste: true,
+              meterReadings: {
+                with: {
+                  nozzle: {
+                    with: {
+                      pump: true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      })
+    ]);
+
+    const stationPendingHandovers = pendingHandovers.filter(h => h.outgoingShift.stationId === stationId);
+    const activePompisteIds = new Set(activeShifts.map(s => s.pompisteId));
+    const availablePompistes = pompistes.filter(p => !activePompisteIds.has(p.id));
+
+    return {
+      success: true,
+      data: {
+        stationPumps: pumpsWithNozzles,
+        activeShifts: activeShifts.map(s => ({
+          ...s,
+          startTime: s.startTime.toISOString(),
+          endTime: s.endTime?.toISOString() || null,
+          pompiste: s.pompiste ? {
+            ...s.pompiste,
+            createdAt: s.pompiste.createdAt.toISOString(),
+          } : null,
+        })),
+        availablePompistes: availablePompistes.map(p => ({
+          ...p,
+          createdAt: p.createdAt.toISOString(),
+        })),
+        pendingHandovers: stationPendingHandovers.map(h => ({
+          ...h,
+          createdAt: h.createdAt.toISOString(),
+          outgoingShift: {
+            ...h.outgoingShift,
+            startTime: h.outgoingShift.startTime.toISOString(),
+            endTime: h.outgoingShift.endTime?.toISOString() || null,
+            pompiste: {
+              ...h.outgoingShift.pompiste,
+              createdAt: h.outgoingShift.pompiste.createdAt.toISOString(),
+            },
+            meterReadings: h.outgoingShift.meterReadings.map(mr => ({
+              ...mr,
+              createdAt: mr.createdAt.toISOString(),
+            }))
+          }
+        })),
+      }
+    };
+  } catch (error) {
+    console.error("Error fetching assignment data:", error);
+    return { success: false, error: "Erreur lors de la récupération des données" };
   }
 }

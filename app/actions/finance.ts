@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/db";
-import { cashReceipts, shifts, pompisteDebts, expenses, deliveries, tanks, suppliers, approvalRequests, stations, users, companySettings, subscriptions } from "@/db/schema";
+import { cashReceipts, shifts, pompisteDebts, expenses, deliveries, tanks, suppliers, approvalRequests, stations, users, companySettings, subscriptions, companies } from "@/db/schema";
 import { eq, and, sql, desc, gte, lte } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getTenantUser, requireTenantStation, type TenantStationContext } from "@/lib/tenant-security";
@@ -19,37 +19,37 @@ async function requireManagerContext(): Promise<ManagerContextUser> {
 }
 
 export async function recordExpense(formData: FormData) {
-  const user = await requireManagerContext();
-  const requestedStationId = formData.get("stationId") as string;
-  const recordedById = formData.get("recordedById") as string;
-  const category = formData.get("category") as string;
-  const description = String(formData.get("description") || "").trim();
-  const amountValue = String(formData.get("amount") || "").trim();
-  const amount = Number(amountValue);
-  const categories = [
-    "PETITES_DEPENSES",
-    "ENTRETIEN",
-    "FOURNITURES",
-    "CONSOMMABLES",
-    "REPARATION_URGENTE",
-    "AUTRE",
-  ];
-
-  if (requestedStationId !== user.stationId || recordedById !== user.id) {
-    return { success: false, error: "Vous ne pouvez enregistrer une dépense que pour votre station." };
-  }
-  if (
-    !categories.includes(category) ||
-    !description ||
-    description.length > 1000 ||
-    !/^\d+(?:\.\d{1,2})?$/.test(amountValue) ||
-    !Number.isFinite(amount) ||
-    amount <= 0
-  ) {
-    return { success: false, error: "Vérifiez la catégorie, la description et le montant de la dépense." };
-  }
-
   try {
+    const user = await requireManagerContext();
+    const requestedStationId = formData.get("stationId") as string;
+    const recordedById = formData.get("recordedById") as string;
+    const category = formData.get("category") as string;
+    const description = String(formData.get("description") || "").trim();
+    const amountValue = String(formData.get("amount") || "").trim();
+    const amount = Number(amountValue);
+    const categories = [
+      "PETITES_DEPENSES",
+      "ENTRETIEN",
+      "FOURNITURES",
+      "CONSOMMABLES",
+      "REPARATION_URGENTE",
+      "AUTRE",
+    ];
+
+    if (requestedStationId !== user.stationId || recordedById !== user.id) {
+      return { success: false, error: "Vous ne pouvez enregistrer une dépense que pour votre station." };
+    }
+    if (
+      !categories.includes(category) ||
+      !description ||
+      description.length > 1000 ||
+      !/^\d+(?:\.\d{1,2})?$/.test(amountValue) ||
+      !Number.isFinite(amount) ||
+      amount <= 0
+    ) {
+      return { success: false, error: "Vérifiez la catégorie, la description et le montant de la dépense." };
+    }
+
     const currencyConfig = await getCompanyCurrencyConfig(user.companyId);
     const amountXof = convertToXof(amount, currencyConfig.currency, currencyConfig.rates);
     const pendingApproval = await db.transaction(async (tx) => {
@@ -110,9 +110,10 @@ export async function recordExpense(formData: FormData) {
         success: true,
         pendingApproval: true,
         message: "La dépense a été envoyée au PDG et sera enregistrée après son approbation.",
+        date: new Date().toISOString()
       };
     }
-    return { success: true, pendingApproval: false };
+    return { success: true, pendingApproval: false, date: new Date().toISOString() };
   } catch (error) {
     console.error("Error recording expense:", error);
     return { success: false, error: "Erreur lors de l'enregistrement de la dépense" };
@@ -120,22 +121,22 @@ export async function recordExpense(formData: FormData) {
 }
 
 export async function recordDelivery(formData: FormData) {
-  const user = await requireManagerContext();
-  const requestedStationId = formData.get("stationId") as string;
-  const supplierId = formData.get("supplierId") as string;
-  const tankId = formData.get("tankId") as string;
-  const receivedById = formData.get("receivedById") as string;
-  const quantityReceived = formData.get("quantityReceived") as string;
-  const unitPrice = formData.get("unitPrice") as string;
-  const deliveryNoteRef = formData.get("deliveryNoteRef") as string;
-  const quantity = Number(quantityReceived);
-  const inputUnitPrice = Number(unitPrice);
-
-  if (requestedStationId !== user.stationId || receivedById !== user.id) {
-    return { success: false, error: "Vous ne pouvez enregistrer une livraison que pour votre station." };
-  }
-
   try {
+    const user = await requireManagerContext();
+    const requestedStationId = formData.get("stationId") as string;
+    const supplierId = formData.get("supplierId") as string;
+    const tankId = formData.get("tankId") as string;
+    const receivedById = formData.get("receivedById") as string;
+    const quantityReceived = formData.get("quantityReceived") as string;
+    const unitPrice = formData.get("unitPrice") as string;
+    const deliveryNoteRef = formData.get("deliveryNoteRef") as string;
+    const quantity = Number(quantityReceived);
+    const inputUnitPrice = Number(unitPrice);
+
+    if (requestedStationId !== user.stationId || receivedById !== user.id) {
+      return { success: false, error: "Vous ne pouvez enregistrer une livraison que pour votre station." };
+    }
+
     if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(inputUnitPrice) || inputUnitPrice <= 0) {
       return { success: false, error: "Vérifiez la quantité reçue et le prix unitaire." };
     }
@@ -178,7 +179,7 @@ export async function recordDelivery(formData: FormData) {
     });
 
     revalidatePath("/gerant/tanks");
-    return { success: true };
+    return { success: true, receivedAt: new Date().toISOString() };
   } catch (error) {
     console.error("Error recording delivery:", error);
     return { success: false, error: "Erreur lors de l'enregistrement de la livraison" };
@@ -186,11 +187,11 @@ export async function recordDelivery(formData: FormData) {
 }
 
 export async function recordCashReceipt(shiftId: string, managerId: string, amountReceived: number, amountExpected: number, notes?: string) {
-  const user = await requireManagerContext();
-  if (managerId !== user.id) {
-    return { success: false, error: "Vous n'êtes pas autorisé à enregistrer cet encaissement." };
-  }
   try {
+    const user = await requireManagerContext();
+    if (managerId !== user.id) {
+      return { success: false, error: "Vous n'êtes pas autorisé à enregistrer cet encaissement." };
+    }
     if (!Number.isFinite(amountReceived) || !Number.isFinite(amountExpected)) {
       return { success: false, error: "Le montant reçu ou attendu est invalide." };
     }
@@ -199,9 +200,10 @@ export async function recordCashReceipt(shiftId: string, managerId: string, amou
     const gap = amountReceivedXof - amountExpected;
     const status = gap === 0 ? "COMPLETED" : "HAS_GAP";
     const result = await db.transaction(async (tx) => {
-      const shift = await tx.query.shifts.findFirst({
-        where: and(eq(shifts.id, shiftId), eq(shifts.stationId, user.stationId)),
-      });
+      const shiftResults = await tx.select().from(shifts)
+        .where(and(eq(shifts.id, shiftId), eq(shifts.stationId, user.stationId)))
+        .limit(1);
+      const shift = shiftResults[0];
       if (!shift) throw new Error("Le service n'appartient pas à votre station.");
 
       const [receipt] = await tx.insert(cashReceipts).values({
@@ -214,6 +216,18 @@ export async function recordCashReceipt(shiftId: string, managerId: string, amou
         notes,
       }).returning();
 
+      // Si un écart négatif est constaté (le pompiste a moins d'argent que prévu), on crée une dette automatique
+      if (gap < 0) {
+        await tx.insert(pompisteDebts).values({
+          pompisteId: shift.pompisteId,
+          shiftId: shift.id,
+          receiptId: receipt.id,
+          amount: Math.abs(gap).toString(),
+          status: "UNPAID",
+          reason: `Écart de caisse constaté lors de l'encaissement du service du ${new Date(shift.startTime).toLocaleDateString()}`,
+        });
+      }
+
       if (shift?.status === "HANDOVER_PENDING") {
         await tx.update(shifts)
           .set({ status: "CLOSED" })
@@ -224,7 +238,13 @@ export async function recordCashReceipt(shiftId: string, managerId: string, amou
     });
 
     revalidatePath("/gerant/cash-reception");
-    return { success: true, receipt: result };
+    return {
+      success: true,
+      receipt: {
+        ...result,
+        receivedAt: result.receivedAt.toISOString()
+      }
+    };
   } catch (error) {
     console.error("Error recording cash receipt:", error);
     return { success: false, error: "Erreur lors de l'encaissement" };
@@ -232,8 +252,8 @@ export async function recordCashReceipt(shiftId: string, managerId: string, amou
 }
 
 export async function createPompisteDebt(pompisteId: string, shiftId: string, receiptId: string, amount: number) {
-  const user = await requireManagerContext();
   try {
+    const user = await requireManagerContext();
     if (!Number.isFinite(amount)) return { success: false, error: "Le montant de la dette est invalide." };
     const currencyConfig = await getCompanyCurrencyConfig(user.companyId);
     const amountXof = convertToXof(Math.abs(amount), currencyConfig.currency, currencyConfig.rates);
@@ -246,12 +266,17 @@ export async function createPompisteDebt(pompisteId: string, shiftId: string, re
         eq(users.role, "POMPISTE"),
       ))
       .limit(1);
-    const shift = await db.query.shifts.findFirst({
-      where: and(eq(shifts.id, shiftId), eq(shifts.stationId, user.stationId)),
-    });
-    const receipt = await db.query.cashReceipts.findFirst({
-      where: and(eq(cashReceipts.id, receiptId), eq(cashReceipts.shiftId, shiftId)),
-    });
+
+    const shiftResults = await db.select().from(shifts)
+      .where(and(eq(shifts.id, shiftId), eq(shifts.stationId, user.stationId)))
+      .limit(1);
+    const shift = shiftResults[0];
+
+    const receiptResults = await db.select().from(cashReceipts)
+      .where(and(eq(cashReceipts.id, receiptId), eq(cashReceipts.shiftId, shiftId)))
+      .limit(1);
+    const receipt = receiptResults[0];
+
     if (!pompiste || !shift || !receipt) {
       return { success: false, error: "Les références de cette dette ne sont pas dans votre station." };
     }
@@ -266,12 +291,59 @@ export async function createPompisteDebt(pompisteId: string, shiftId: string, re
     });
 
     revalidatePath("/gerant/debts");
-    return { success: true };
+    return { success: true, createdAt: new Date().toISOString() };
   } catch (error) {
     return { success: false, error: "Erreur lors de la création de la dette" };
   }
 }
 
+export async function payPompisteDebt(debtId: string, amountPaid: number, method: "CASH" | "SALARY_DEDUCTION") {
+  try {
+    const user = await requireManagerContext();
+    const result = await db.transaction(async (tx) => {
+      const debt = await tx.query.pompisteDebts.findFirst({
+        where: eq(pompisteDebts.id, debtId),
+        with: { pompiste: true }
+      });
+
+      if (!debt || debt.pompiste.stationId !== user.stationId) {
+        throw new Error("Dette introuvable ou hors de votre station.");
+      }
+
+      if (debt.status === "PAID") {
+        throw new Error("Cette dette est déjà réglée.");
+      }
+
+      const currentDebtAmount = Number(debt.amount);
+      const paidAmount = Number(amountPaid);
+
+      if (paidAmount <= 0 || paidAmount > currentDebtAmount) {
+        throw new Error("Montant de paiement invalide.");
+      }
+
+      const newAmount = currentDebtAmount - paidAmount;
+      const newStatus = newAmount <= 0 ? "PAID" : "PARTIAL";
+
+      await tx.update(pompisteDebts)
+        .set({
+          amount: newAmount.toString(),
+          status: newStatus,
+          paidAt: new Date(),
+          notes: (debt.notes || "") + `\nPayé ${paidAmount} FCFA par ${method} le ${new Date().toISOString()}.`
+        })
+        .where(eq(pompisteDebts.id, debtId));
+
+      return { success: true, newStatus };
+    });
+
+    revalidatePath("/gerant/debts");
+    revalidatePath("/(pompiste)/dashboard", "page");
+    return result;
+  } catch (error: any) {
+    console.error("Erreur paiement dette:", error);
+    return { success: false, error: error.message || "Erreur lors du paiement" };
+  }
+}
 export async function updateTankStock(formData: FormData) {
   const user = await getTenantUser(["CONTROLEUR", "ADMIN", "PDG"]);
   if (!user) {
@@ -302,7 +374,7 @@ export async function updateTankStock(formData: FormData) {
       .where(eq(tanks.id, tankId));
 
     revalidatePath("/gerant/tanks");
-    return { success: true };
+    return { success: true, receivedAt: new Date().toISOString() };
   } catch (error) {
     console.error("Error updating tank stock:", error);
     return { success: false, error: "Erreur lors de la mise à jour du stock" };
@@ -334,7 +406,7 @@ export async function requestTankDip(formData: FormData) {
     });
 
     revalidatePath("/gerant/tanks");
-    return { success: true, message: "Demande de correction envoyée au contrôleur" };
+    return { success: true, message: "Demande de correction envoyée au contrôleur", createdAt: new Date().toISOString() };
   } catch (error) {
     console.error("Error requesting tank dip:", error);
     return { success: false, error: "Erreur lors de l'envoi de la demande" };
@@ -361,7 +433,7 @@ export async function performRefuel(formData: FormData) {
       .where(and(eq(tanks.id, tankId), eq(tanks.stationId, user.stationId)));
 
     revalidatePath("/gerant/tanks");
-    return { success: true };
+    return { success: true, receivedAt: new Date().toISOString() };
   } catch (error) {
     return { success: false, error: "Erreur lors du ravitaillement" };
   }
@@ -382,7 +454,7 @@ export async function addSupplier(formData: FormData) {
     });
 
     revalidatePath("/gerant/suppliers");
-    return { success: true };
+    return { success: true, createdAt: new Date().toISOString() };
   } catch (error) {
     console.error("Error adding supplier:", error);
     return { success: false, error: "Erreur lors de l'ajout du fournisseur" };
@@ -392,7 +464,9 @@ export async function addSupplier(formData: FormData) {
 /**
  * Agrégation financière pour le dashboard PDG
  */
-export async function getCompanyFinancialSummary(companyId: string, startDate: Date, endDate: Date) {
+export async function getCompanyFinancialSummary(companyId: string, startDateISO: string, endDateISO: string) {
+  const startDate = new Date(startDateISO);
+  const endDate = new Date(endDateISO);
   const user = await getTenantUser(["PDG", "ADMIN"]);
   if (!user || (user.role === "PDG" && user.companyId !== companyId)) {
     throw new Error("Accès non autorisé aux données financières.");

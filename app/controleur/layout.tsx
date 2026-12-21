@@ -15,10 +15,11 @@ export default async function ControllerLayout({
   const user = await getSessionUser();
   if (!user?.companyId) redirect("/login");
 
-  const company = await db.query.companies.findFirst({
-    where: eq(companies.id, user.companyId),
-    columns: { name: true },
-  });
+  const companyResults = await db.select({ name: companies.name })
+    .from(companies)
+    .where(eq(companies.id, user.companyId))
+    .limit(1);
+  const company = companyResults[0];
   if (!company) redirect("/login");
 
   // Redirection si l'abonnement est expiré
@@ -26,15 +27,17 @@ export default async function ControllerLayout({
     redirect(`/expired?company=${encodeURIComponent(company.name || "")}`);
   }
 
-  const station = user.stationId
-    ? await db.query.stations.findFirst({
-        where: and(
-          eq(stations.id, user.stationId),
-          eq(stations.companyId, user.companyId),
-        ),
-        columns: { name: true },
-      })
-    : null;
+  let station = null;
+  if (user.stationId) {
+    const stationResults = await db.select({ name: stations.name })
+      .from(stations)
+      .where(and(
+        eq(stations.id, user.stationId),
+        eq(stations.companyId, user.companyId),
+      ))
+      .limit(1);
+    station = stationResults[0];
+  }
   if (user.stationId && !station) redirect("/login");
 
   const headerUser = {

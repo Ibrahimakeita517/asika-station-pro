@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/db";
-import { shifts, meterReadings, nozzles, pumps, users, handovers, fuelPrices, anomalies, stations } from "@/db/schema";
+import { shifts, meterReadings, nozzles, pumps, users, handovers, fuelPrices, anomalies, stations, pompisteDebts } from "@/db/schema";
 import { eq, and, desc, inArray, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { calculateVente } from "@/lib/calculations";
@@ -168,9 +168,14 @@ export async function getActiveShift(pompisteId: string) {
   if (!activeShift) return null;
   return {
     ...activeShift,
-    meterReadings: activeShift.meterReadings.filter(
-      (reading) => reading.nozzle.pump.stationId === user.stationId,
-    ),
+    startTime: activeShift.startTime.toISOString(),
+    endTime: activeShift.endTime?.toISOString() || null,
+    meterReadings: activeShift.meterReadings
+      .filter((reading) => reading.nozzle.pump.stationId === user.stationId)
+      .map((reading) => ({
+        ...reading,
+        createdAt: reading.createdAt.toISOString(),
+      })),
   };
 }
 
@@ -238,7 +243,7 @@ export async function closeShift(shiftId: string, readings: { nozzleId: string; 
     // 5. Fermer le shift
     await db.update(shifts)
       .set({
-        status: "CLOSED",
+        status: isHandover ? "HANDOVER_PENDING" : "CLOSED",
         endTime: new Date(),
         totalAmountCalculated: totalShiftAmount.toString()
       })
@@ -536,20 +541,25 @@ export async function getShiftHistory(pompisteId: string) {
     limit: 50
   }).then((history) => history.map((shift) => ({
     ...shift,
-    meterReadings: shift.meterReadings.filter(
-      (reading) => reading.nozzle.pump.stationId === user.stationId,
-    ),
+    startTime: shift.startTime.toISOString(),
+    endTime: shift.endTime?.toISOString() || null,
+    meterReadings: shift.meterReadings
+      .filter((reading) => reading.nozzle.pump.stationId === user.stationId)
+      .map((mr) => ({
+        ...mr,
+        createdAt: mr.createdAt.toISOString()
+      })),
   })));
 }
 
 export async function getPompisteSalesSummary() {
   const user = await requirePompiste();
   const shiftFilter = and(
-      eq(shifts.pompisteId, user.id),
-      eq(shifts.stationId, user.stationId),
-      ne(shifts.status, "OPEN"),
+    eq(shifts.pompisteId, user.id),
+    eq(shifts.stationId, user.stationId),
+    ne(shifts.status, "OPEN"),
   );
-  const [[shiftTotals], [readingTotals]] = await Promise.all([
+  const [[shiftTotals], [readingTotals], [debtTotals]] = await Promise.all([
     db.select({
       totalAmount: sql<string>`coalesce(sum(coalesce(${shifts.totalAmountCalculated}, 0)), 0)::text`,
       shiftCount: sql<number>`count(*)::int`,
@@ -561,12 +571,20 @@ export async function getPompisteSalesSummary() {
       .innerJoin(nozzles, eq(meterReadings.nozzleId, nozzles.id))
       .innerJoin(pumps, eq(nozzles.pumpId, pumps.id))
       .where(and(shiftFilter, eq(pumps.stationId, user.stationId))),
+    db.select({
+      totalUnpaidDebt: sql<string>`coalesce(sum(${pompisteDebts.amount}), 0)::text`,
+    }).from(pompisteDebts)
+      .where(and(
+        eq(pompisteDebts.pompisteId, user.id),
+        eq(pompisteDebts.status, "UNPAID")
+      )),
   ]);
 
   return {
     totalAmount: Number(shiftTotals?.totalAmount || 0),
     totalLiters: Number(readingTotals?.totalLiters || 0),
     shiftCount: Number(shiftTotals?.shiftCount || 0),
+    totalUnpaidDebt: Number(debtTotals?.totalUnpaidDebt || 0),
   };
 }
 
@@ -628,5 +646,26 @@ export async function getPendingHandovers(stationId: string, _assignedPumpId?: s
     );
   }
 
-  return stationHandovers;
+  return stationHandovers.map(h => ({
+    ...h,
+    createdAt: h.createdAt.toISOString(),
+    outgoingShift: {
+      ...h.outgoingShift,
+      startTime: h.outgoingShift.startTime.toISOString(),
+      endTime: h.outgoingShift.endTime?.toISOString() || null,
+      pompiste: {
+        ...h.outgoingShift.pompiste,
+        createdAt: h.outgoingShift.pompiste.createdAt.toISOString(),
+      },
+      meterReadings: h.outgoingShift.meterReadings.map(mr => ({
+        ...mr,
+        createdAt: mr.createdAt.toISOString(),
+      })),
+    },
+    incomingShift: h.incomingShift ? {
+      ...h.incomingShift,
+      startTime: h.incomingShift.startTime.toISOString(),
+      endTime: h.incomingShift.endTime?.toISOString() || null,
+    } : null,
+  }));
 }

@@ -2,8 +2,10 @@
 
 import { db } from "@/db";
 import { shifts, cashReceipts, deliveries, expenses, users, tanks, pumps, fuelPrices, anomalies, stations } from "@/db/schema";
-import { desc, eq, and, inArray } from "drizzle-orm";
+import { desc, eq, and, inArray, sql, gte, lte } from "drizzle-orm";
 import { requireTenantStation, type TenantStationContext } from "@/lib/tenant-security";
+import { revalidatePath } from "next/cache";
+import { sendPushNotification } from "@/lib/push/notifications";
 
 type ManagerStationContext = TenantStationContext;
 
@@ -22,17 +24,18 @@ async function getManagerShiftIds(stationId: string) {
   return stationShifts.map((shift) => shift.id);
 }
 
-export async function getStationLogs(stationId: string) {
+export async function getStationLogs(stationId: string, limit: number = 20) {
   const { stationId: authorizedStationId } = await requireManagerStation(stationId);
   try {
     const shiftIds = await getManagerShiftIds(authorizedStationId);
-    // On récupère les 15 dernières activités de différents types
+    // On récupère les dernières activités de différents types
+    const fetchLimit = Math.max(limit, 50); // Fetch more to allow better sorting/merging
     const [shiftLogs, cashLogs, deliveryLogs, expenseLogs] = await Promise.all([
       db.query.shifts.findMany({
         where: eq(shifts.stationId, authorizedStationId),
         with: { pompiste: true },
         orderBy: [desc(shifts.startTime)],
-        limit: 10
+        limit: fetchLimit
       }),
       shiftIds.length
         ? db.query.cashReceipts.findMany({
@@ -45,20 +48,20 @@ export async function getStationLogs(stationId: string) {
               manager: true
             },
             orderBy: [desc(cashReceipts.receivedAt)],
-            limit: 10
+            limit: fetchLimit
           })
         : Promise.resolve([]),
       db.query.deliveries.findMany({
         where: eq(deliveries.stationId, authorizedStationId),
         with: { receivedBy: true },
         orderBy: [desc(deliveries.receivedAt)],
-        limit: 10
+        limit: fetchLimit
       }),
       db.query.expenses.findMany({
         where: eq(expenses.stationId, authorizedStationId),
         with: { recordedBy: true },
         orderBy: [desc(expenses.date)],
-        limit: 10
+        limit: fetchLimit
       })
     ]);
 
@@ -69,7 +72,7 @@ export async function getStationLogs(stationId: string) {
         type: "SERVICE",
         title: `Service ${s.status === 'OPEN' ? 'Démarré' : 'Clôturé'}`,
         description: `Pompiste: ${s.pompiste.name}`,
-        date: s.startTime,
+        date: s.startTime.toISOString(),
         user: s.pompiste.name
       })),
       ...cashLogs.map(c => ({
@@ -77,7 +80,7 @@ export async function getStationLogs(stationId: string) {
         type: "CASH",
         title: "Recette Reçue",
         description: `Montant: ${parseFloat(c.amountReceived).toLocaleString()} FCFA`,
-        date: c.receivedAt,
+        date: c.receivedAt.toISOString(),
         user: c.manager.name
       })),
       ...deliveryLogs.map(d => ({
@@ -85,7 +88,7 @@ export async function getStationLogs(stationId: string) {
         type: "DELIVERY",
         title: "Livraison Carburant",
         description: `Quantité: ${parseFloat(d.quantityReceived).toLocaleString()} L`,
-        date: d.receivedAt,
+        date: d.receivedAt.toISOString(),
         user: d.receivedBy.name
       })),
       ...expenseLogs.map(e => ({
@@ -93,10 +96,10 @@ export async function getStationLogs(stationId: string) {
         type: "EXPENSE",
         title: "Dépense Enregistrée",
         description: `${e.category}: ${parseFloat(e.amount).toLocaleString()} FCFA`,
-        date: e.date,
+        date: e.date.toISOString(),
         user: e.recordedBy.name
       }))
-    ].sort((a, b) => b.date.getTime() - a.date.getTime());
+    ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
     return allLogs.slice(0, 20);
   } catch (error) {
@@ -121,13 +124,10 @@ export async function getManagerDashboardStats(stationId: string, period: 'today
     const periodShifts = await db.query.shifts.findMany({
       where: and(
         eq(shifts.stationId, authorizedStationId),
-        // gte(shifts.startTime, startDate) // Drizzle query helper might need sql or gte
       )
     });
 
-    // Filtrage manuel pour la date car Drizzle gte sur timestamp peut être complexe selon la config
     const filteredShifts = periodShifts.filter(s => s.startTime >= startDate);
-
     const totalTheoretical = filteredShifts.reduce((acc, s) => acc + Number(s.totalAmountCalculated || 0), 0);
 
     // 2. Recettes Confirmées
@@ -135,7 +135,7 @@ export async function getManagerDashboardStats(stationId: string, period: 'today
     const receipts = shiftIds.length
       ? await db.query.cashReceipts.findMany({
           where: and(
-            eq(cashReceipts.status, "COMPLETED"),
+            inArray(cashReceipts.status, ["COMPLETED", "HAS_GAP"]),
             inArray(cashReceipts.shiftId, shiftIds),
           ),
         })
@@ -169,11 +169,12 @@ export async function getManagerDashboardStats(stationId: string, period: 'today
         current: Number(t.currentStock),
         capacity: Number(t.capacity),
         percent: (Number(t.currentStock) / Number(t.capacity)) * 100,
-        isLow: Number(t.currentStock) <= Number(t.alertThreshold)
+        isLow: Number(t.currentStock) <= Number(t.alertThreshold),
+        lastInventoryDate: t.lastInventoryDate?.toISOString() || null
       })),
       live: {
         activePompistes: activeShifts.length,
-        activePumps: new Set(activeShifts.map(s => s.id)).size // Simplifié
+        activePumps: new Set(activeShifts.map(s => s.id)).size
       }
     };
   } catch (error) {
@@ -199,6 +200,65 @@ export async function getPompistesWithPumps(stationId: string) {
   }
 }
 
+export async function getStationExpenses(stationId: string, search?: string, category?: string, from?: string, to?: string) {
+  const { stationId: authorizedStationId } = await requireManagerStation(stationId);
+  try {
+    let conditions = [eq(expenses.stationId, authorizedStationId)];
+
+    if (search) {
+      conditions.push(sql`${expenses.description} ILIKE ${'%' + search + '%'}`);
+    }
+
+    if (category && category !== "all") {
+      conditions.push(eq(expenses.category, category));
+    }
+
+    if (from) {
+      conditions.push(gte(expenses.date, new Date(from)));
+    }
+
+    if (to) {
+      conditions.push(lte(expenses.date, new Date(to)));
+    }
+
+    const whereClause = and(...conditions);
+
+    return await db.query.expenses.findMany({
+      where: whereClause,
+      orderBy: [desc(expenses.date)],
+      with: {
+        recordedBy: true
+      },
+      limit: 100
+    });
+  } catch (error) {
+    console.error("Error fetching expenses:", error);
+    return [];
+  }
+}
+
+export async function getStationDeliveries(stationId: string, search?: string) {
+  const { stationId: authorizedStationId } = await requireManagerStation(stationId);
+  try {
+    const whereClause = search
+      ? and(eq(deliveries.stationId, authorizedStationId), sql`${deliveries.deliveryNoteRef} ILIKE ${'%' + search + '%'}`)
+      : eq(deliveries.stationId, authorizedStationId);
+
+    return await db.query.deliveries.findMany({
+      where: whereClause,
+      orderBy: [desc(deliveries.receivedAt)],
+      with: {
+        supplier: true,
+        tank: true,
+        receivedBy: true
+      }
+    });
+  } catch (error) {
+    console.error("Error fetching deliveries:", error);
+    return [];
+  }
+}
+
 export async function getStationPumps(stationId: string) {
   const { stationId: authorizedStationId } = await requireManagerStation(stationId);
   try {
@@ -208,8 +268,6 @@ export async function getStationPumps(stationId: string) {
     return [];
   }
 }
-
-import { revalidatePath } from "next/cache";
 
 export async function resolveAnomaly(anomalyId: string, resolutionNote: string, status: "RESOLVED" | "DISMISSED" = "RESOLVED") {
   try {
@@ -234,8 +292,6 @@ export async function resolveAnomaly(anomalyId: string, resolutionNote: string, 
     return { success: false, error: "Erreur lors de la résolution" };
   }
 }
-
-import { sendPushNotification } from "@/lib/push/notifications";
 
 export async function updatePompisteAssignment(pompisteId: string, pumpId: string | null) {
   try {
@@ -270,7 +326,6 @@ export async function updatePompisteAssignment(pompisteId: string, pumpId: strin
       ));
 
     if (pumpId) {
-      // Notifier le pompiste
       await sendPushNotification(pompisteId, {
         title: "Nouveau Service",
         body: "Le gérant vous a assigné une nouvelle pompe. Vous pouvez démarrer votre service.",

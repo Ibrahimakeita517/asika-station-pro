@@ -11,7 +11,7 @@ export default async function PdgApprovalsPage() {
   if (!user || user.role !== "PDG" || !user.companyId) redirect("/login");
 
   // On récupère toutes les demandes pour le PDG (historique inclus)
-  const [approvals, settings] = await Promise.all([
+  const [approvalsRaw, settings] = await Promise.all([
     db.query.approvalRequests.findMany({
       where: eq(approvalRequests.companyId, user.companyId),
       with: {
@@ -22,6 +22,14 @@ export default async function PdgApprovalsPage() {
     }),
     getPdgCompanySettings(),
   ]);
+
+  const approvals = approvalsRaw.map(app => ({
+    ...app,
+    createdAt: app.createdAt.toISOString(),
+    decidedAt: app.decidedAt?.toISOString() || null,
+    station: app.station ? { ...app.station, createdAt: app.station.createdAt.toISOString() } : null,
+    requester: app.requester ? { ...app.requester, createdAt: app.requester.createdAt.toISOString() } : null,
+  }));
 
   return (
     <ApprovalsClient

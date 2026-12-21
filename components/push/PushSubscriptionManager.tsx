@@ -2,35 +2,31 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { saveSubscriptionAction } from "@/app/actions/notifications";
+import { Loader2, ShieldCheck, Bell } from "lucide-react";
 
-const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!;
+// Utilisation de la clé publique que vous avez générée
+const VAPID_PUBLIC_KEY = "BMcP16gsCKCtoKiuTVKpCK4nvRRsZ3LBbQv4UhNL7MIOAw16EzCQT5eGv7glp7Oon8SMxq__VVpYvWGiUWcbEGY";
 
 function urlBase64ToUint8Array(base64String: string) {
-  try {
-    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-    const rawData = window.atob(base64);
-    const outputArray = new Uint8Array(rawData.length);
-    for (let i = 0; i < rawData.length; ++i) {
-      outputArray[i] = rawData.charCodeAt(i);
-    }
-    return outputArray;
-  } catch (e) {
-    console.error("Erreur de formatage de la clé VAPID:", e);
-    return new Uint8Array(0);
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
   }
+  return outputArray;
 }
 
 export function PushSubscriptionManager() {
   const [isSubscribed, setIsSubscribed] = useState(false);
-  const [subscription, setSubscription] = useState<PushSubscription | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if ("serviceWorker" in navigator && "PushManager" in window) {
       navigator.serviceWorker.ready.then((registration) => {
         registration.pushManager.getSubscription().then((sub) => {
-          setSubscription(sub);
           setIsSubscribed(!!sub);
           setLoading(false);
         });
@@ -41,65 +37,53 @@ export function PushSubscriptionManager() {
   }, []);
 
   const subscribe = async () => {
+    setLoading(true);
     try {
-      if (!VAPID_PUBLIC_KEY || VAPID_PUBLIC_KEY === "undefined") {
-        console.error("Clé VAPID manquante. Ajoutez NEXT_PUBLIC_VAPID_PUBLIC_KEY dans .env.local");
-        toast.error("Notifications indisponibles : Configuration VAPID manquante");
-        return;
-      }
-
       const registration = await navigator.serviceWorker.ready;
-      const applicationServerKey = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
-
-      if (applicationServerKey.length === 0) {
-        throw new Error("Clé VAPID invalide ou mal formatée");
-      }
-
       const sub = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
       });
 
-      await fetch("/api/push", {
-        method: "POST",
-        body: JSON.stringify({ subscription: sub }),
-        headers: { "Content-Type": "application/json" },
-      });
+      const result = await saveSubscriptionAction(JSON.stringify(sub));
 
-      setSubscription(sub);
-      setIsSubscribed(true);
-      toast.success("Notifications activées");
-    } catch (error) {
-      console.error("Failed to subscribe", error);
-      toast.error("Erreur lors de l'activation des notifications");
-    }
-  };
-
-  const unsubscribe = async () => {
-    try {
-      if (subscription) {
-        await subscription.unsubscribe();
+      if (result.success) {
+        setIsSubscribed(true);
+        toast.success("Alertes de sécurité activées sur ce téléphone");
+      } else {
+        throw new Error(result.error);
       }
-      setSubscription(null);
-      setIsSubscribed(false);
-      toast.info("Notifications désactivées");
     } catch (error) {
-      console.error("Failed to unsubscribe", error);
+      console.error("Échec abonnement push:", error);
+      toast.error("Erreur : Vérifiez les permissions de notification");
+    } finally {
+      setLoading(false);
     }
   };
 
-  if (loading) return null;
+  if (loading) return <Loader2 className="h-4 w-4 animate-spin text-brand-orange" />;
 
   return (
     <button
-      onClick={isSubscribed ? unsubscribe : subscribe}
-      className={`text-[10px] font-black uppercase tracking-[0.15em] transition-all ${
+      onClick={subscribe}
+      disabled={isSubscribed}
+      className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
         isSubscribed
-          ? "text-emerald-500 hover:text-emerald-600"
-          : "text-slate-400 hover:text-brand-orange"
+          ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 cursor-default"
+          : "bg-brand-orange text-white hover:scale-105 active:scale-95 shadow-lg shadow-brand-orange/20"
       }`}
     >
-      {isSubscribed ? "Alertes Directes : Actif" : "Activer Alertes Directes"}
+      {isSubscribed ? (
+        <>
+          <ShieldCheck className="h-3 w-3" />
+          Appareil Protégé
+        </>
+      ) : (
+        <>
+          <Bell className="h-3 w-3" />
+          Activer Alertes Téléphone
+        </>
+      )}
     </button>
   );
 }

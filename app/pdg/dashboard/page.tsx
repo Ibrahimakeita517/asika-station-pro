@@ -1,7 +1,7 @@
 import { getSessionUser } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { getPdgDashboardStats, getGlobalTrends } from "@/app/actions/pdg";
+import { getPdgDashboardStats, getGlobalTrends, getGlobalPerformanceTrend } from "@/app/actions/pdg";
 import {
   Banknote,
   Droplets,
@@ -29,27 +29,48 @@ export default async function PdgDashboard() {
     redirect('/login');
   }
 
-  const { stats: dbStats, pendingApprovals } = await getPdgDashboardStats();
+  const { stats: dbStats, pendingApprovals, budgets } = await getPdgDashboardStats();
   const trends = await getGlobalTrends();
+  const perfTrend = await getGlobalPerformanceTrend();
+
+  // Mapping des quotas depuis la DB
+  const caBudget = budgets.find(b => b.category === 'REVENUE')?.planned || 55000000;
+  const essenceBudget = budgets.find(b => b.category === 'ESSENCE_VOLUME')?.planned || 60000;
+  const gasoilBudget = budgets.find(b => b.category === 'GASOIL_VOLUME')?.planned || 30000;
+
+  const quotas = [
+    { label: "Ventes Essence", current: dbStats.totalVolume * 0.6, target: essenceBudget, color: "bg-brand-orange" }, // Ratio arbitraire pour l'exemple si non ventilé
+    { label: "Ventes Gasoil", current: dbStats.totalVolume * 0.4, target: gasoilBudget, color: "bg-brand-black" },
+    { label: "CA Total", current: dbStats.totalCA / 1000000, target: caBudget / 1000000, color: "bg-emerald-600", suffix: "M" },
+  ];
 
   const stats = [
     {
-      title: "Chiffre d'Affaires Global",
+      title: "Chiffre d'Affaires Théorique",
       value: <CurrencyAmount amount={dbStats.totalCA} />,
-      change: "+12.5%", // À calculer dynamiquement plus tard
-      trend: "up",
+      change: `${perfTrend.isUp ? '+' : '-'}${perfTrend.trend}%`,
+      trend: perfTrend.isUp ? "up" : "down",
       icon: Banknote,
       color: "text-brand-orange",
       bg: "bg-brand-orange/10"
     },
     {
-      title: "Volume Total Vendu",
-      value: `${dbStats.totalVolume.toLocaleString()} L`,
-      change: "+5.2%",
-      trend: "up",
-      icon: Droplets,
-      color: "text-brand-orange",
-      bg: "bg-brand-orange/10"
+      title: "Recettes Encaissées",
+      value: <CurrencyAmount amount={dbStats.totalReceived} />,
+      change: `${Math.round((dbStats.totalReceived / (dbStats.totalCA || 1)) * 100)}%`,
+      trend: dbStats.totalReceived >= dbStats.totalCA ? "up" : "down",
+      icon: Target,
+      color: "text-emerald-600",
+      bg: "bg-emerald-50"
+    },
+    {
+      title: "Reste à Encaisser",
+      value: <CurrencyAmount amount={dbStats.totalPending} />,
+      change: dbStats.totalPending > 0 ? "En attente" : "À jour",
+      trend: dbStats.totalPending > 0 ? "down" : "up",
+      icon: Clock,
+      color: dbStats.totalPending > 0 ? "text-amber-600" : "text-emerald-600",
+      bg: dbStats.totalPending > 0 ? "bg-amber-50" : "bg-emerald-50"
     },
     {
       title: "Écart Global (Cash)",
@@ -59,15 +80,6 @@ export default async function PdgDashboard() {
       icon: AlertTriangle,
       color: dbStats.totalGap >= 0 ? "text-emerald-600" : "text-brand-orange",
       bg: dbStats.totalGap >= 0 ? "bg-emerald-50" : "bg-brand-orange/10"
-    },
-    {
-      title: "Stations Actives",
-      value: `${dbStats.activeStations} / ${dbStats.activeStations}`,
-      change: "100%",
-      trend: "up",
-      icon: Building2,
-      color: "text-emerald-600",
-      bg: "bg-emerald-50"
     }
   ];
 
@@ -134,11 +146,7 @@ export default async function PdgDashboard() {
             </CardTitle>
           </CardHeader>
           <CardContent className="p-8 space-y-8">
-            {[
-              { label: "Ventes Essence", current: 45000, target: 60000, color: "bg-brand-orange" },
-              { label: "Ventes Gasoil", current: 23450, target: 30000, color: "bg-brand-black" },
-              { label: "CA Total", current: 45.2, target: 55, color: "bg-emerald-600", suffix: "M" },
-            ].map((obj, i) => (
+            {quotas.map((obj, i) => (
               <div key={i} className="space-y-3">
                 <div className="flex justify-between items-end">
                   <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{obj.label}</span>
@@ -147,7 +155,7 @@ export default async function PdgDashboard() {
                 <div className="h-4 w-full bg-slate-50 rounded-full overflow-hidden p-1 border border-slate-100">
                   <div
                     className={`h-full ${obj.color} rounded-full transition-all duration-1000`}
-                    style={{ width: `${(obj.current / obj.target) * 100}%` }}
+                    style={{ width: `${Math.min(100, (obj.current / obj.target) * 100)}%` }}
                   />
                 </div>
               </div>

@@ -16,15 +16,27 @@ export interface AuditReportData {
   summary: string;
 }
 
-export async function generateAuditPDF(reportId: string, data: AuditReportData): Promise<string> {
+export interface ComparisonData {
+  stations: {
+    id: string;
+    name: string;
+    location: string | null;
+    theoreticalCA: number;
+    litersSold: number;
+    expenses: number;
+    margin: number;
+    stockLevel: number;
+    gap: number;
+    unresolvedAnomalies: number;
+  }[];
+}
+
+export async function generateComparisonPDF(data: ComparisonData): Promise<string> {
   // Simulation d'un délai de génération
-  await new Promise(resolve => setTimeout(resolve, 2000));
+  await new Promise(resolve => setTimeout(resolve, 1500));
 
-  console.log(`Génération du PDF pour le rapport ${reportId}...`);
-
-  // Dans une implémentation réelle, on utiliserait une bibliothèque comme puppeteer,
-  // react-pdf, ou un service externe comme CloudConvert/browserless.io
+  console.log(`Génération du PDF de comparaison pour ${data.stations.length} stations...`);
 
   // Retourne une URL simulée
-  return `/api/reports/download/${reportId}`;
+  return `/api/reports/download/comparison-${Date.now()}`;
 }

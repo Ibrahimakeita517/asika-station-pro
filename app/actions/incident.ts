@@ -64,7 +64,7 @@ export async function getStationIncidents(stationId: string) {
     "Vous n'êtes pas autorisé à consulter les incidents de cette station.",
   );
 
-  return await db.query.incidents.findMany({
+  const data = await db.query.incidents.findMany({
     where: (incidents, { eq }) => eq(incidents.stationId, stationId),
     with: {
       pump: true,
@@ -72,4 +72,9 @@ export async function getStationIncidents(stationId: string) {
     },
     orderBy: (incidents, { desc }) => [desc(incidents.createdAt)],
   });
+
+  return data.map(i => ({
+    ...i,
+    createdAt: i.createdAt.toISOString()
+  }));
 }

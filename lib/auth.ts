@@ -5,6 +5,7 @@ import { companies, platformSettings, stations, subscriptions, users } from "@/d
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { APP_SESSION_COOKIE, verifySessionToken } from "@/lib/session";
 import { canCompanyAccess } from "@/lib/subscription-policy";
+import { getCompanySubscriptionStatus } from "./subscription";
 
 const neonAuthCookieSecret = process.env.NEON_AUTH_COOKIE_SECRET;
 if (!neonAuthCookieSecret || Buffer.byteLength(neonAuthCookieSecret) < 32) {
@@ -33,25 +34,29 @@ export async function getSessionUser(options: { checkSubscription?: boolean } = 
   }
   if (!userId) return null;
 
-  const user = await db.query.users.findFirst({
-    where: eq(users.id, userId),
-    columns: { password: false },
-  });
+  const results = await db.select()
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const user = results[0];
+
   if (!user || user.status !== "ACTIVE") return null;
   if (appSession && user.sessionVersion !== appSession.sessionVersion) return null;
 
-  // Initialisation par défaut (valide pour les admins)
-  const resultUser: SessionUser = { ...user, subscriptionExpired: false };
+  const { password, ...userWithoutPassword } = user;
+  const resultUser: SessionUser = {
+    ...userWithoutPassword,
+    subscriptionExpired: false,
+    createdAt: user.createdAt instanceof Date ? user.createdAt.toISOString() : (user.createdAt as any)
+  };
 
   if (user.role !== "ADMIN" && user.role !== "SUPERADMIN" && options.checkSubscription) {
     if (!user.companyId) return null;
 
-    const { getCompanySubscriptionStatus } = await import("./subscription");
     const { isValid } = await getCompanySubscriptionStatus(user.companyId);
 
     if (!isValid) {
       resultUser.subscriptionExpired = true;
-      // Note: On ne retourne pas null ici pour permettre au layout de rediriger vers /expired
     }
 
     if (user.stationId) {

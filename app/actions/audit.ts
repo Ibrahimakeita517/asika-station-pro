@@ -131,8 +131,13 @@ export async function getControllerDashboardStats(stationId?: string) {
           alerts: Number(stockAlerts[0]?.count || 0)
         }
       },
-      recentAnomalies: allAnomalies,
-      stations: allStations
+      recentAnomalies: allAnomalies.map(a => ({
+        ...a,
+        detectedAt: a.detectedAt.toISOString(),
+        resolvedAt: a.resolvedAt?.toISOString() || null,
+        station: a.station ? { ...a.station, createdAt: a.station.createdAt.toISOString() } : null
+      })),
+      stations: allStations.map(s => ({ ...s, createdAt: s.createdAt.toISOString() }))
     };
   } catch (error) {
     console.error("Dashboard Stats Error:", error);
@@ -177,7 +182,17 @@ export async function getIndexAuditData(stationId?: string) {
       limit: 100,
     });
 
-    return readings;
+    return readings.map(r => ({
+      ...r,
+      createdAt: r.createdAt.toISOString(),
+      shift: {
+        ...r.shift,
+        startTime: r.shift.startTime.toISOString(),
+        endTime: r.shift.endTime?.toISOString() || null,
+        pompiste: r.shift.pompiste ? { ...r.shift.pompiste, createdAt: r.shift.pompiste.createdAt.toISOString() } : null,
+        station: r.shift.station ? { ...r.shift.station, createdAt: r.shift.station.createdAt.toISOString() } : null,
+      }
+    }));
   } catch (error) {
     console.error("Erreur audit index:", error);
     return [];
@@ -265,12 +280,18 @@ export async function createAnomaly(data: {
       }
     }
 
-    const [newAnomaly] = await db.insert(anomalies).values({
+    const [newAnomalyRaw] = await db.insert(anomalies).values({
       ...data,
       companyId: user.companyId,
       detectedById: user.id,
       status: "NEW",
     }).returning();
+
+    const newAnomaly = {
+      ...newAnomalyRaw,
+      detectedAt: newAnomalyRaw.detectedAt.toISOString(),
+      resolvedAt: newAnomalyRaw.resolvedAt?.toISOString() || null,
+    };
 
     revalidatePath("/controleur/anomalies");
     return { success: true, anomaly: newAnomaly };
@@ -302,7 +323,18 @@ export async function getCashAuditData() {
       orderBy: [desc(cashReceipts.receivedAt)],
       limit: 50
     });
-    return data;
+    return data.map(d => ({
+      ...d,
+      receivedAt: d.receivedAt.toISOString(),
+      shift: {
+        ...d.shift,
+        startTime: d.shift.startTime.toISOString(),
+        endTime: d.shift.endTime?.toISOString() || null,
+        pompiste: d.shift.pompiste ? { ...d.shift.pompiste, createdAt: d.shift.pompiste.createdAt.toISOString() } : null,
+        station: d.shift.station ? { ...d.shift.station, createdAt: d.shift.station.createdAt.toISOString() } : null,
+      },
+      manager: d.manager ? { ...d.manager, createdAt: d.manager.createdAt.toISOString() } : null,
+    }));
   } catch (error) {
     console.error("Erreur audit cash:", error);
     return [];
@@ -328,7 +360,13 @@ export async function getDeliveryAuditData() {
       orderBy: [desc(deliveries.receivedAt)],
       limit: 50
     });
-    return data;
+    return data.map(d => ({
+      ...d,
+      receivedAt: d.receivedAt.toISOString(),
+      station: d.station ? { ...d.station, createdAt: d.station.createdAt.toISOString() } : null,
+      receivedBy: d.receivedBy ? { ...d.receivedBy, createdAt: d.receivedBy.createdAt.toISOString() } : null,
+      tank: d.tank ? { ...d.tank, lastInventoryDate: d.tank.lastInventoryDate?.toISOString() || null } : null,
+    }));
   } catch (error) {
     console.error("Erreur audit deliveries:", error);
     return [];
@@ -350,7 +388,11 @@ export async function getStockAuditData() {
       },
       orderBy: [asc(tanks.name)]
     });
-    return data;
+    return data.map(d => ({
+      ...d,
+      lastInventoryDate: d.lastInventoryDate?.toISOString() || null,
+      station: d.station ? { ...d.station, createdAt: d.station.createdAt.toISOString() } : null,
+    }));
   } catch (error) {
     console.error("Erreur audit stocks:", error);
     return [];
@@ -376,7 +418,13 @@ export async function getTankAuditHistory(stationId?: string) {
       orderBy: [desc(approvalRequests.createdAt)],
       limit: 20
     });
-    return history;
+    return history.map(h => ({
+      ...h,
+      createdAt: h.createdAt.toISOString(),
+      decidedAt: h.decidedAt?.toISOString() || null,
+      station: h.station ? { ...h.station, createdAt: h.station.createdAt.toISOString() } : null,
+      requester: h.requester ? { ...h.requester, createdAt: h.requester.createdAt.toISOString() } : null,
+    }));
   } catch (error) {
     console.error("Erreur historique stock:", error);
     return [];
@@ -521,7 +569,12 @@ export async function getExpenseAuditData() {
     });
 
     return {
-      expenses: data,
+      expenses: data.map(e => ({
+        ...e,
+        date: e.date.toISOString(),
+        station: e.station ? { ...e.station, createdAt: e.station.createdAt.toISOString() } : null,
+        recordedBy: e.recordedBy ? { ...e.recordedBy, createdAt: e.recordedBy.createdAt.toISOString() } : null,
+      })),
       summary: {
         monthlyTotal: Number(monthlyTotals.total),
         majorCategory: majorCategory?.category ?? null,
@@ -691,7 +744,7 @@ export async function generateAuditReport(data: {
       return { success: false, error: "La station n'appartient pas à votre entreprise." };
     }
 
-    const [report] = await db.insert(auditReports).values({
+    const [reportRaw] = await db.insert(auditReports).values({
       ...data,
       companyId: user.companyId,
       controllerId: user.id,
@@ -705,6 +758,13 @@ export async function generateAuditReport(data: {
       pdfUrl: null,
     }).returning();
 
+    const report = {
+      ...reportRaw,
+      periodStart: reportRaw.periodStart.toISOString(),
+      periodEnd: reportRaw.periodEnd.toISOString(),
+      createdAt: reportRaw.createdAt.toISOString(),
+    };
+
     revalidatePath("/controleur/reports");
     return { success: true, report };
   } catch (error) {
@@ -715,13 +775,23 @@ export async function generateAuditReport(data: {
 
 export async function getAuditReportById(reportId: string) {
   const user = await requireCompanyContext();
-  return db.query.auditReports.findFirst({
+  const report = await db.query.auditReports.findFirst({
     where: and(
       eq(auditReports.id, reportId),
       eq(auditReports.companyId, user.companyId),
     ),
     with: { station: true },
   });
+
+  if (!report) return null;
+
+  return {
+    ...report,
+    periodStart: report.periodStart.toISOString(),
+    periodEnd: report.periodEnd.toISOString(),
+    createdAt: report.createdAt.toISOString(),
+    station: report.station ? { ...report.station, createdAt: report.station.createdAt.toISOString() } : null,
+  };
 }
 
 export async function createAuditReport(formData: FormData) {
@@ -866,7 +936,15 @@ export async function getMissionById(id: string) {
         station: true,
       }
     });
-    return mission?.station.companyId === user.companyId ? mission : null;
+
+    if (!mission || mission.station.companyId !== user.companyId) return null;
+
+    return {
+      ...mission,
+      scheduledAt: mission.scheduledAt.toISOString(),
+      completedAt: mission.completedAt?.toISOString() || null,
+      station: { ...mission.station, createdAt: mission.station.createdAt.toISOString() }
+    };
   } catch (error) {
     return null;
   }
@@ -986,7 +1064,7 @@ export async function getExplanationRequests() {
       .where(eq(anomalies.companyId, user.companyId));
     if (companyAnomalies.length === 0) return [];
 
-    return await db.query.explanationRequests.findMany({
+    const rawResults = await db.query.explanationRequests.findMany({
       where: inArray(
         explanationRequests.anomalyId,
         companyAnomalies.map((anomaly) => anomaly.id),
@@ -1001,6 +1079,22 @@ export async function getExplanationRequests() {
       },
       orderBy: [desc(explanationRequests.createdAt)]
     });
+
+    return rawResults.map(req => ({
+      ...req,
+      createdAt: req.createdAt.toISOString(),
+      deadline: req.deadline?.toISOString() || null,
+      anomaly: {
+        ...req.anomaly,
+        detectedAt: req.anomaly.detectedAt.toISOString(),
+        resolvedAt: req.anomaly.resolvedAt?.toISOString() || null,
+        station: req.anomaly.station ? { ...req.anomaly.station, createdAt: req.anomaly.station.createdAt.toISOString() } : null,
+      },
+      responses: req.responses.map(res => ({
+        ...res,
+        createdAt: res.createdAt.toISOString()
+      }))
+    }));
   } catch (error) {
     console.error("Erreur récupération demandes:", error);
     return [];
@@ -1048,6 +1142,28 @@ export async function getAnomalyById(id: string) {
 
     if (!anomaly || anomaly.station.companyId !== user.companyId) return null;
 
+    // Serialisation
+    const serializedAnomaly = {
+      ...anomaly,
+      detectedAt: anomaly.detectedAt.toISOString(),
+      resolvedAt: anomaly.resolvedAt?.toISOString() || null,
+      station: anomaly.station ? { ...anomaly.station, createdAt: anomaly.station.createdAt.toISOString() } : null,
+      detectedBy: anomaly.detectedBy ? { ...anomaly.detectedBy, createdAt: anomaly.detectedBy.createdAt.toISOString() } : null,
+      relatedUser: anomaly.relatedUser ? { ...anomaly.relatedUser, createdAt: anomaly.relatedUser.createdAt.toISOString() } : null,
+      explanations: anomaly.explanations.map(e => ({
+        ...e,
+        createdAt: e.createdAt.toISOString(),
+        deadline: e.deadline?.toISOString() || null,
+        fromUser: e.fromUser ? { ...e.fromUser, createdAt: e.fromUser.createdAt.toISOString() } : null,
+        toUser: e.toUser ? { ...e.toUser, createdAt: e.toUser.createdAt.toISOString() } : null,
+        responses: e.responses.map(r => ({
+          ...r,
+          createdAt: r.createdAt.toISOString(),
+          user: r.user ? { ...r.user, createdAt: r.user.createdAt.toISOString() } : null,
+        }))
+      }))
+    };
+
     const linkedUserIds = new Set([
       anomaly.detectedById,
       anomaly.relatedUserId,
@@ -1078,7 +1194,7 @@ export async function getAnomalyById(id: string) {
       )
     ) return null;
 
-    return anomaly;
+    return serializedAnomaly;
   } catch (error) {
     console.error("Erreur récupération détail anomalie:", error);
     return null;
@@ -1155,7 +1271,7 @@ export async function getAnomalies(filters?: { stationId?: string; status?: stri
     if (filters?.status) whereConditions.push(eq(anomalies.status, filters.status as any));
     if (filters?.severity) whereConditions.push(eq(anomalies.severity, filters.severity as any));
 
-    return await db.query.anomalies.findMany({
+    const results = await db.query.anomalies.findMany({
       where: whereConditions.length > 0 ? and(...whereConditions) : undefined,
       with: {
         station: true,
@@ -1163,6 +1279,14 @@ export async function getAnomalies(filters?: { stationId?: string; status?: stri
       },
       orderBy: [desc(anomalies.detectedAt)]
     });
+
+    return results.map(a => ({
+      ...a,
+      detectedAt: a.detectedAt.toISOString(),
+      resolvedAt: a.resolvedAt?.toISOString() || null,
+      station: a.station ? { ...a.station, createdAt: a.station.createdAt.toISOString() } : null,
+      detectedBy: a.detectedBy ? { ...a.detectedBy, createdAt: a.detectedBy.createdAt.toISOString() } : null,
+    }));
   } catch (error) {
     console.error("Erreur récupération anomalies:", error);
     return [];
@@ -1181,7 +1305,7 @@ export async function getPendingApprovalRequests(stationId?: string) {
     ];
     if (stationId) whereConditions.push(eq(approvalRequests.stationId, stationId));
 
-    return await db.query.approvalRequests.findMany({
+    const results = await db.query.approvalRequests.findMany({
       where: and(...whereConditions),
       with: {
         station: true,
@@ -1189,6 +1313,14 @@ export async function getPendingApprovalRequests(stationId?: string) {
       },
       orderBy: [desc(approvalRequests.createdAt)]
     });
+
+    return results.map(r => ({
+      ...r,
+      createdAt: r.createdAt.toISOString(),
+      decidedAt: r.decidedAt?.toISOString() || null,
+      station: r.station ? { ...r.station, createdAt: r.station.createdAt.toISOString() } : null,
+      requester: r.requester ? { ...r.requester, createdAt: r.requester.createdAt.toISOString() } : null,
+    }));
   } catch (error) {
     console.error("Erreur récupération approbations:", error);
     return [];

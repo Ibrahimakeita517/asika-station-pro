@@ -20,26 +20,30 @@ export default async function ManagerLayout({
 
   // Redirection si l'abonnement est expiré
   if (user.subscriptionExpired) {
-    const company = await db.query.companies.findFirst({
-      where: eq(companies.id, user.companyId),
-      columns: { name: true },
-    });
+    const results = await db.select({ name: companies.name })
+      .from(companies)
+      .where(eq(companies.id, user.companyId))
+      .limit(1);
+    const company = results[0];
     redirect(`/expired?company=${encodeURIComponent(company?.name || "")}`);
   }
 
   // Enrichissement avec les données de la station pour le Header
-  const station = await db.query.stations.findFirst({
-    where: and(
+  const stationResults = await db.select()
+    .from(stations)
+    .where(and(
       eq(stations.id, user.stationId),
       eq(stations.companyId, user.companyId),
-    )
-  });
+    ))
+    .limit(1);
+  const station = stationResults[0];
   if (!station) redirect("/login");
 
-  const company = await db.query.companies.findFirst({
-    where: eq(companies.id, user.companyId),
-    columns: { name: true },
-  });
+  const companyResults = await db.select({ name: companies.name })
+    .from(companies)
+    .where(eq(companies.id, user.companyId))
+    .limit(1);
+  const company = companyResults[0];
   if (!company) redirect("/login");
 
   const headerUser = {

@@ -8,7 +8,9 @@ import {
   Users,
   AlertTriangle,
   Banknote,
-  Clock
+  Clock,
+  ShieldCheck,
+  ShieldAlert
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -19,22 +21,32 @@ import { redirect, notFound } from "next/navigation";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
+import SalesTrendChart from "@/components/pdg/SalesTrendChart";
+import StationActionsClient from "./StationActionsClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function PdgStationDetailsPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function PdgStationDetailsPage({
+  params,
+  searchParams
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ period?: string }>;
+}) {
   const user = await getSessionUser();
   if (!user || user.role !== 'PDG') {
     redirect('/login');
   }
 
   const { id } = await params;
+  const { period } = await searchParams;
+  const periodDays = parseInt(period || "30", 10);
 
   if (!id) {
     notFound();
   }
 
-  const data = await getStationDetailsForPdg(id);
+  const data = await getStationDetailsForPdg(id, periodDays);
 
   // Si on ne trouve pas de données, on affiche une page d'erreur propre au lieu d'un 404 brut
   if (!data) {
@@ -71,15 +83,7 @@ export default async function PdgStationDetailsPage({ params }: { params: Promis
             {station.location || "Localisation non définie"} • ID: {id.slice(0, 8)}
           </div>
         </div>
-        <div className="ml-auto flex gap-2">
-           <Button variant="outline" className="border-slate-200 text-slate-600 font-bold rounded-xl bg-white shadow-sm">
-             <Calendar className="h-4 w-4 mr-2" />
-             Période
-           </Button>
-           <Button className="bg-brand-black hover:bg-brand-orange text-white font-bold rounded-xl shadow-lg shadow-slate-900/10 transition-colors">
-             Gérer la Station
-           </Button>
-        </div>
+        <StationActionsClient stationId={id} />
       </div>
 
       {/* Stats Grid */}
@@ -145,10 +149,8 @@ export default async function PdgStationDetailsPage({ params }: { params: Promis
               Performance Ventes
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-8 h-[350px] flex flex-col items-center justify-center text-slate-400 font-medium italic">
-            <TrendingUp className="h-12 w-12 mb-4 text-slate-100" />
-            <p className="text-sm font-bold uppercase tracking-widest text-slate-300">Graphique d'évolution (30 Jours)</p>
-            <p className="text-[10px] mt-2 not-italic font-black text-slate-200 uppercase">Données réelles extraites</p>
+          <CardContent className="p-8 h-[350px]">
+             <SalesTrendChart data={data.performance} />
           </CardContent>
         </Card>
 
@@ -215,6 +217,11 @@ export default async function PdgStationDetailsPage({ params }: { params: Promis
                                  {member.name}
                                  {member.role === 'GERANT' && (
                                    <span className="bg-brand-orange/10 text-brand-orange text-[8px] px-1.5 py-0.5 rounded-md uppercase">Principal</span>
+                                 )}
+                                 {member.twoFactorEnabled ? (
+                                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" title="2FA Activé" />
+                                 ) : (
+                                   <ShieldAlert className="h-3.5 w-3.5 text-slate-300" title="2FA Non configuré" />
                                  )}
                                </p>
                                <p className="text-[10px] text-brand-orange font-black uppercase tracking-widest">{member.role}</p>

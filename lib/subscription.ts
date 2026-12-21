@@ -4,7 +4,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { canCompanyAccess } from "./subscription-policy";
 
 export async function getCompanySubscriptionStatus(companyId: string) {
-  const [company] = await db.select({
+  const companyResults = await db.select({
     id: companies.id,
     name: companies.name,
     status: companies.status,
@@ -14,11 +14,13 @@ export async function getCompanySubscriptionStatus(companyId: string) {
     .where(eq(companies.id, companyId))
     .limit(1);
 
+  const company = companyResults[0];
+
   if (!company) {
     return { isValid: false, company: null };
   }
 
-  const [[settings], activeSubscriptions] = await Promise.all([
+  const [settingsResults, activeSubscriptions] = await Promise.all([
     db.select({ gracePeriodDays: platformSettings.gracePeriodDays })
       .from(platformSettings)
       .orderBy(desc(platformSettings.updatedAt))
@@ -34,6 +36,8 @@ export async function getCompanySubscriptionStatus(companyId: string) {
         inArray(subscriptions.status, ["ACTIVE", "PENDING"]),
       )),
   ]);
+
+  const settings = settingsResults[0];
 
   const isValid = canCompanyAccess(
     company,

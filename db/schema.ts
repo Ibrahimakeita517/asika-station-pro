@@ -46,8 +46,11 @@ export const users = pgTable("users", {
   password: text("password"),
   photoUrl: text("photo_url"),
   role: text("role").default("POMPISTE").notNull(),
+  permissions: text("permissions"), // JSON string pour les accès spécifiques (ex: ["/superadmin/companies", "/superadmin/reports"])
   status: statusEnum("status").default("ACTIVE").notNull(),
   sessionVersion: integer("session_version").default(0).notNull(),
+  twoFactorEnabled: boolean("two_factor_enabled").default(false).notNull(),
+  twoFactorSecret: text("two_factor_secret"),
   assignedPumpId: uuid("assigned_pump_id").references(() => pumps.id), // La pompe affectée par le gérant
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });

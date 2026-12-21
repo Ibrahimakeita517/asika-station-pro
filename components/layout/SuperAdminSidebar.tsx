@@ -20,8 +20,9 @@ import {
   X
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { logoutAction } from "@/app/actions/auth";
+import { logoutAction, getCurrentUser } from "@/app/actions/auth";
 import Image from "next/image";
+import { useEffect, useState } from "react";
 
 const navigation = [
   { name: "Tableau de bord", href: "/superadmin/dashboard", icon: LayoutDashboard },
@@ -43,10 +44,31 @@ const navigation = [
 export default function SuperAdminSidebar({ isOpen, onClose }: { isOpen?: boolean, onClose?: () => void }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [user, setUser] = useState<any>(null);
+
+  useEffect(() => {
+    async function loadUser() {
+      const u = await getCurrentUser();
+      setUser(u);
+    }
+    loadUser();
+  }, []);
 
   const handleLogout = async () => {
     await logoutAction();
   };
+
+  const userPermissions = user?.permissions ? JSON.parse(user.permissions) : [];
+  const isAdmin = user?.role === "ADMIN";
+  const isSuperAdmin = user?.role === "SUPERADMIN";
+
+  const filteredNavigation = navigation.filter(item => {
+    if (isSuperAdmin) return true;
+    if (isAdmin) {
+      return userPermissions.includes(item.href);
+    }
+    return false;
+  });
 
   const SidebarContent = (
     <div className="flex flex-col h-full bg-[#171717] overflow-y-auto">
@@ -70,7 +92,7 @@ export default function SuperAdminSidebar({ isOpen, onClose }: { isOpen?: boolea
 
       <div className="mt-8 flex-1 flex flex-col">
         <nav className="flex-1 px-4 space-y-2">
-          {navigation.map((item) => {
+          {filteredNavigation.map((item) => {
             const isActive = pathname.startsWith(item.href);
             return (
               <Link
@@ -103,8 +125,8 @@ export default function SuperAdminSidebar({ isOpen, onClose }: { isOpen?: boolea
             <Image src="/img/logo.png" alt="Profile" width={40} height={40} className="object-cover" />
           </div>
           <div className="ml-3 overflow-hidden">
-            <p className="text-sm font-black text-white truncate uppercase tracking-tighter">Super Admin</p>
-            <p className="text-[10px] text-neutral-500 font-black truncate uppercase tracking-widest">Plateforme</p>
+            <p className="text-sm font-black text-white truncate uppercase tracking-tighter">{user?.name || "Admin"}</p>
+            <p className="text-[10px] text-neutral-500 font-black truncate uppercase tracking-widest">{user?.role === 'SUPERADMIN' ? 'Super Admin' : 'Administrateur'}</p>
           </div>
         </div>
         <button

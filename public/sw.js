@@ -71,15 +71,23 @@ if (workbox) {
   // 6. Gestion des Notifications Push
   self.addEventListener('push', (event) => {
     try {
-      const data = event.data ? event.data.json() : { title: 'ASIKA STATIONS', body: 'Nouvelle alerte' };
+      const data = event.data ? event.data.json() : {};
       const options = {
-        body: data.body,
-        icon: '/img/logo-dark.png',
-        badge: '/img/logo-dark.png',
-        vibrate: [100, 50, 100],
-        data: { url: data.url || '/' }
+        body: data.body || 'Nouvelle alerte de sécurité',
+        icon: data.icon || '/img/logo.png',
+        badge: data.badge || '/img/logo.png',
+        vibrate: [200, 100, 200],
+        tag: data.tag || 'security-alert',
+        renotify: true,
+        data: {
+          url: data.url || (data.data && data.data.url) || '/'
+        },
+        actions: [
+          { action: 'open', title: 'Voir les détails' },
+          { action: 'close', title: 'Ignorer' }
+        ]
       };
-      event.waitUntil(self.registration.showNotification(data.title, options));
+      event.waitUntil(self.registration.showNotification(data.title || 'ALERTE ASIKA', options));
     } catch (error) {
       console.error('Erreur push:', error);
     }

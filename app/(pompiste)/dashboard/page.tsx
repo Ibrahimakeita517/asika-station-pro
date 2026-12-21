@@ -12,20 +12,43 @@ export const revalidate = 0;
 function PompisteSalesSummary({
   summary,
 }: {
-  summary: { totalAmount: number; totalLiters: number; shiftCount: number };
+  summary: { totalAmount: number; totalLiters: number; shiftCount: number; totalUnpaidDebt: number };
 }) {
   return (
-    <section className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm">
-      <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-        Historique de mes services clôturés
-      </p>
-      <p className="mt-1 text-2xl font-black text-slate-900">
-        <CurrencyAmount amount={summary.totalAmount} />
-      </p>
-      <p className="mt-1 text-xs font-semibold text-slate-500">
-        {summary.totalLiters.toLocaleString("fr-FR")} L vendus · {summary.shiftCount} service(s)
-      </p>
-    </section>
+    <div className="space-y-4">
+      <section className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm">
+        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+          Historique de mes services clôturés
+        </p>
+        <p className="mt-1 text-2xl font-black text-slate-900">
+          <CurrencyAmount amount={summary.totalAmount} />
+        </p>
+        <p className="mt-1 text-xs font-semibold text-slate-500">
+          {summary.totalLiters.toLocaleString("fr-FR")} L vendus · {summary.shiftCount} service(s)
+        </p>
+      </section>
+
+      {summary.totalUnpaidDebt > 0 && (
+        <section className="rounded-3xl border border-red-100 bg-red-50 p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-widest text-red-400">
+                Dettes non réglées
+              </p>
+              <p className="mt-1 text-2xl font-black text-red-600">
+                <CurrencyAmount amount={summary.totalUnpaidDebt} />
+              </p>
+            </div>
+            <div className="bg-red-600 text-white p-2 rounded-full">
+              <span className="text-xs font-black">!</span>
+            </div>
+          </div>
+          <p className="mt-2 text-[10px] font-medium text-red-500 uppercase tracking-tight">
+            Veuillez régulariser vos écarts de caisse avec le gérant.
+          </p>
+        </section>
+      )}
+    </div>
   );
 }
 

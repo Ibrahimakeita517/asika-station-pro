@@ -1,4 +1,4 @@
-import { getCurrentUser } from "@/app/actions/auth";
+import { getSessionUser } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import {
   TrendingUp,
@@ -22,7 +22,7 @@ export default async function ManagerDashboard({
 }: {
   searchParams: Promise<{ period?: string }>;
 }) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   const { period = "today" } = await searchParams;
 
   if (!user || user.role !== 'GERANT') {
