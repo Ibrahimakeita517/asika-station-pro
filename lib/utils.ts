@@ -27,3 +27,17 @@ export function formatDate(date: Date | string) {
     timeZone: "Africa/Bamako",
   }).format(new Date(date));
 }
+
+/**
+ * Nettoie un objet pour la sérialisation Next.js (supprime undefined, convertit Date en string, gère BigInt)
+ * Crucial pour éviter les erreurs "Unexpected response" dans Next.js 16+ Turbopack.
+ */
+export function safeJSON<T>(obj: T): T {
+  if (obj === undefined) return null as any;
+  return JSON.parse(
+    JSON.stringify(obj, (key, value) => {
+      if (typeof value === "bigint") return Number(value);
+      return value;
+    })
+  );
+}

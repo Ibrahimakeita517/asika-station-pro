@@ -39,8 +39,14 @@ export default function Header({ user, onMenuClick }: HeaderProps) {
   };
 
   return (
-    <header className="h-20 bg-white border-b border-brand-gray flex items-center justify-between px-4 md:px-8 flex-shrink-0 z-30 shadow-sm">
-      <div className="flex items-center gap-4">
+    <header className="flex flex-col shrink-0 z-30">
+      {user?.isGracePeriod && (
+        <div className="bg-brand-orange text-white text-[10px] font-bold py-1 px-4 text-center uppercase tracking-wider animate-pulse">
+          Période de grâce active - Pensez à renouveler l'abonnement
+        </div>
+      )}
+      <div className="h-20 bg-white border-b border-brand-gray flex items-center justify-between px-4 md:px-8 flex-shrink-0 shadow-sm">
+        <div className="flex items-center gap-4">
         {onMenuClick && (
           <button
             onClick={onMenuClick}
@@ -61,7 +67,7 @@ export default function Header({ user, onMenuClick }: HeaderProps) {
         </div>
       </div>
 
-      <div className="flex items-center gap-3 md:gap-6">
+          <div className="flex items-center gap-3 md:gap-6">
         {/* Notifications */}
         <div className="relative">
           <button
@@ -191,6 +197,7 @@ export default function Header({ user, onMenuClick }: HeaderProps) {
           )}
         </div>
       </div>
-    </header>
+    </div>
+  </header>
   );
 }

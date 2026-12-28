@@ -5,6 +5,7 @@ import { pumps, nozzles, shifts, meterReadings, handovers, users } from "@/db/sc
 import { eq, and, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireTenantStation } from "@/lib/tenant-security";
+import { safeJSON } from "@/lib/utils";
 
 export async function getStationEquipments(stationId: string) {
   try {
@@ -20,10 +21,10 @@ export async function getStationEquipments(stationId: string) {
         nozzles: true
       }
     });
-    return { success: true, data: stationPumps };
+    return safeJSON({ success: true, data: stationPumps });
   } catch (error) {
     console.error("Error fetching equipments:", error);
-    return { success: false, error: "Erreur lors de la récupération des équipements" };
+    return safeJSON({ success: false, error: "Erreur lors de la récupération des équipements" });
   }
 }
 
@@ -33,7 +34,7 @@ export async function openShift(formData: FormData) {
   const nozzleIds = formData.getAll("nozzleIds") as string[];
 
   if (!pompisteId || !stationId || nozzleIds.length === 0) {
-    return { success: false, error: "Données manquantes" };
+    return safeJSON({ success: false, error: "Données manquantes" });
   }
 
   try {
@@ -59,7 +60,7 @@ export async function openShift(formData: FormData) {
         eq(pumps.stationId, stationId),
       ));
     if (!pompiste || authorizedNozzles.length !== new Set(nozzleIds).size) {
-      return { success: false, error: "Le pompiste ou les équipements n'appartiennent pas à votre station." };
+      return safeJSON({ success: false, error: "Le pompiste ou les équipements n'appartiennent pas à votre station." });
     }
 
     // 1. Créer le shift
@@ -120,17 +121,17 @@ export async function openShift(formData: FormData) {
     revalidatePath("/dashboard");
     revalidatePath("/");
 
-    return {
+    return safeJSON({
       success: true,
       data: {
         ...newShift,
         startTime: newShift.startTime.toISOString(),
         endTime: newShift.endTime?.toISOString() || null,
       }
-    };
+    });
   } catch (error) {
     console.error("Error opening shift:", error);
-    return { success: false, error: "Erreur lors de l'ouverture du service" };
+    return safeJSON({ success: false, error: "Erreur lors de l'ouverture du service" });
   }
 }
 
@@ -183,7 +184,7 @@ export async function getAssignmentDashboardData(stationId: string) {
     const activePompisteIds = new Set(activeShifts.map(s => s.pompisteId));
     const availablePompistes = pompistes.filter(p => !activePompisteIds.has(p.id));
 
-    return {
+    return safeJSON({
       success: true,
       data: {
         stationPumps: pumpsWithNozzles,
@@ -218,9 +219,9 @@ export async function getAssignmentDashboardData(stationId: string) {
           }
         })),
       }
-    };
+    });
   } catch (error) {
     console.error("Error fetching assignment data:", error);
-    return { success: false, error: "Erreur lors de la récupération des données" };
+    return safeJSON({ success: false, error: "Erreur lors de la récupération des données" });
   }
 }

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { pushSubscriptions, incidents, anomalies, tanks } from "@/db/schema";
 import { getCurrentUser } from "./auth";
 import { eq, and, desc, lt, sql } from "drizzle-orm";
+import { safeJSON } from "@/lib/utils";
 
 export async function getUrgentNotifications(stationId: string) {
   try {
@@ -51,16 +52,16 @@ export async function getUrgentNotifications(stationId: string) {
       }))
     ];
 
-    return notifications;
+    return safeJSON(notifications);
   } catch (error) {
     console.error("Erreur recoupement notifications:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
 export async function saveSubscriptionAction(subscription: string) {
   const user = await getCurrentUser();
-  if (!user) return { error: "Non authentifié" };
+  if (!user) return safeJSON({ error: "Non authentifié" });
 
   try {
     // Vérifier si cet appareil est déjà enregistré pour éviter les doublons
@@ -81,9 +82,9 @@ export async function saveSubscriptionAction(subscription: string) {
       });
     }
 
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Erreur sauvegarde subscription:", error);
-    return { error: "Échec de l'enregistrement de l'appareil" };
+    return safeJSON({ error: "Échec de l'enregistrement de l'appareil" });
   }
 }

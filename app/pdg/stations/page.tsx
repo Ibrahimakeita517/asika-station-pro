@@ -4,7 +4,16 @@ import StationsClient from "./StationsClient";
 export const dynamic = "force-dynamic";
 
 export default async function PdgStationsPage() {
-  const stationsList = await getStationsPerformance();
+  const response = await getStationsPerformance();
+
+  if (!response.success) {
+    return (
+      <div className="p-8 text-center">
+        <h2 className="text-xl font-bold text-red-600">Erreur</h2>
+        <p className="text-slate-500">{response.error}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -15,7 +24,7 @@ export default async function PdgStationsPage() {
         </div>
       </div>
 
-      <StationsClient stations={stationsList} />
+      <StationsClient stations={response.data} />
     </div>
   );
 }

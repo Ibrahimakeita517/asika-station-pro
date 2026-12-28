@@ -14,8 +14,8 @@ export default function LoginPage() {
       <div className="absolute top-[-10%] left-[-10%] w-[60vw] h-[60vw] bg-brand-orange/10 rounded-full blur-[120px] pointer-events-none opacity-50" />
       {/* Halo bleu/nuit en bas à droite pour le contraste */}
       <div className="absolute bottom-[-5%] right-[-5%] w-[40vw] h-[40vw] bg-blue-900/10 rounded-full blur-[100px] pointer-events-none" />
-      {/* Grille de points subtile */}
-      <div className="absolute inset-0 bg-[url('https://grainy-gradients.vercel.app/noise.svg')] opacity-20 pointer-events-none mix-blend-overlay" />
+      {/* Grille de points subtile (Locale) */}
+      <div className="absolute inset-0 opacity-[0.03] pointer-events-none mix-blend-overlay bg-white/[0.02]" />
 
       {/* --- CONTENU --- */}
       <div className="flex w-full z-10 flex-col lg:flex-row">

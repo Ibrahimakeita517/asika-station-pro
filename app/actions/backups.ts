@@ -12,6 +12,7 @@ import {
 } from "@/lib/backup-safety.mjs";
 import { getBackupEncryptionKey } from "@/lib/backup-encryption.mjs";
 import { requirePlatformAdmin } from "@/lib/tenant-security";
+import { safeJSON } from "@/lib/utils";
 
 const execFileAsync = promisify(execFile);
 const RESTORE_CONFIRMATION = "RESTORE_TO_EMPTY_ISOLATED_DATABASE";
@@ -100,7 +101,7 @@ async function withBackupDatabase<T>(
 ) {
   const connectionString = process.env.BACKUP_DATABASE_URL;
   if (!connectionString) {
-    throw new Error("La connexion à la base secondaire n’est pas configurée.");
+    return { success: false, error: "La connexion à la base secondaire n'est pas configurée." } as any;
   }
   const database = postgres(connectionString, {
     max: 1,
@@ -147,7 +148,7 @@ async function executeBackupScript(script: string, args: string[] = []) {
 export async function getBackupDashboard() {
   const readiness = getBackupReadiness();
   if (!readiness.ready) {
-    return {
+    return safeJSON({
       configured: false,
       message: readiness.message,
       canRunBackup: false,
@@ -156,7 +157,7 @@ export async function getBackupDashboard() {
       restoreReadinessMessage: "Le projet de restauration isolé n’est pas configuré.",
       alertConfigured: isBackupAlertConfigured(),
       runs: [],
-    };
+    });
   }
 
   await requirePlatformAdmin();
@@ -181,7 +182,7 @@ export async function getBackupDashboard() {
     restoreReadinessMessage = sanitizeBackupError(error, secrets);
   }
 
-  return {
+  return safeJSON({
     configured: true,
     message: "",
     canRunBackup: backupRunReadiness.ready,
@@ -196,19 +197,24 @@ export async function getBackupDashboard() {
       archive_bytes: run.archive_bytes?.toString() ?? null,
       duration_ms: run.duration_ms?.toString() ?? null,
     })),
-  };
+  });
 }
 
 export async function runBackupNow() {
   if (process.env.BACKUP_ADMIN_AUTH_READ_APPROVED !== "true") {
-    throw new Error("La vérification Super Admin sur la base principale n’est pas autorisée.");
+    return safeJSON({ success: false, error: "La vérification Super Admin sur la base principale n'est pas autorisée." });
   }
   const backupReadiness = getBackupRunReadiness();
   if (!backupReadiness.ready) {
-    throw new Error(backupReadiness.message);
+    return safeJSON({ success: false, error: backupReadiness.message });
   }
   await requirePlatformAdmin();
-  return executeBackupScript("backup-db.mjs", ["--type", "manual"]);
+  try {
+    const result = await executeBackupScript("backup-db.mjs", ["--type", "manual"]);
+    return safeJSON({ success: true, data: result });
+  } catch (error: any) {
+    return safeJSON({ success: false, error: error.message });
+  }
 }
 
 export async function restoreBackupToIsolatedDatabase(
@@ -216,24 +222,30 @@ export async function restoreBackupToIsolatedDatabase(
   confirmation: string,
 ) {
   if (!BACKUP_RUN_ID_PATTERN.test(runId)) {
-    throw new Error("Identifiant de sauvegarde invalide.");
+    return safeJSON({ success: false, error: "Identifiant de sauvegarde invalide." });
   }
   if (confirmation !== RESTORE_CONFIRMATION) {
-    throw new Error("La confirmation de restauration ne correspond pas.");
+    return safeJSON({ success: false, error: "La confirmation de restauration ne correspond pas." });
   }
   if (process.env.BACKUP_SYSTEM_ENABLED !== "true") {
-    throw new Error("Le système de sauvegarde est désactivé.");
+    return safeJSON({ success: false, error: "Le système de sauvegarde est désactivé." });
   }
   if (process.env.BACKUP_ADMIN_AUTH_READ_APPROVED !== "true") {
-    throw new Error("La vérification Super Admin sur la base principale n’est pas autorisée.");
+    return safeJSON({ success: false, error: "La vérification Super Admin sur la base principale n'est pas autorisée." });
   }
-  assertRestoreTargetIsSeparate(process.env);
-  getBackupEncryptionKey(process.env.BACKUP_ENCRYPTION_KEY);
-  await requirePlatformAdmin();
-  return executeBackupScript("restore-db.mjs", [
-    "--run-id",
-    runId,
-    "--confirm",
-    RESTORE_CONFIRMATION,
-  ]);
+
+  try {
+    assertRestoreTargetIsSeparate(process.env);
+    getBackupEncryptionKey(process.env.BACKUP_ENCRYPTION_KEY);
+    await requirePlatformAdmin();
+    const result = await executeBackupScript("restore-db.mjs", [
+      "--run-id",
+      runId,
+      "--confirm",
+      RESTORE_CONFIRMATION,
+    ]);
+    return safeJSON({ success: true, data: result });
+  } catch (error: any) {
+    return safeJSON({ success: false, error: error.message });
+  }
 }

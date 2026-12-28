@@ -14,6 +14,7 @@ import Link from "next/link";
 import { getManagerDashboardStats } from "@/app/actions/gerant";
 import AutoRefresh from "@/components/gerant/AutoRefresh";
 import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
+import ExportDashboardPDF from "@/components/gerant/ExportDashboardPDF";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,11 @@ export default async function ManagerDashboard({
           <p className="text-slate-500 font-medium">Supervision de la {user.station?.name || "Station"}</p>
         </div>
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <ExportDashboardPDF
+            stationName={user.station?.name || "Station"}
+            period={period}
+            stats={stats}
+          />
           <AutoRefresh interval={30000} />
           <div className="flex items-center gap-2 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
             <Link

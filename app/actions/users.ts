@@ -6,8 +6,9 @@ import { companies, stations, subscriptionPlans, subscriptions, users } from "@/
 import { eq, and, count, desc, gte, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { hashPassword } from "@/lib/password";
-import { getTenantUser, requireTenantStation } from "@/lib/tenant-security";
+import { getTenantUser, requireTenantUser, requireTenantStation } from "@/lib/tenant-security";
 import { canControllerCreateCompanyRole } from "@/lib/tenant-policy";
+import { safeJSON } from "@/lib/utils";
 
 export async function getPompistes(stationId: string) {
   try {
@@ -32,10 +33,10 @@ export async function getPompistes(stationId: string) {
       createdAt: p.createdAt.toISOString()
     }));
 
-    return { success: true, data: serializedPompistes };
+    return safeJSON({ success: true, data: serializedPompistes });
   } catch (error) {
     console.error("Error fetching pompistes:", error);
-    return { success: false, error: "Erreur lors de la récupération des pompistes" };
+    return safeJSON({ success: false, error: "Erreur lors de la récupération des pompistes" });
   }
 }
 
@@ -50,10 +51,10 @@ export async function createPompiste(formData: FormData) {
   const normalizedPhone = phone.replace(/\D/g, "");
 
   if (!name || !email || !stationId || !requestedCompanyId || normalizedPhone.length < 8 || normalizedPhone.length > 15 || !password) {
-    return { success: false, error: "Tous les champs (Nom, Email, Téléphone, Mot de passe) sont obligatoires" };
+    return safeJSON({ success: false, error: "Tous les champs (Nom, Email, Téléphone, Mot de passe) sont obligatoires" });
   }
   if (password.length < 8) {
-    return { success: false, error: "Le mot de passe doit contenir au moins 8 caractères." };
+    return safeJSON({ success: false, error: "Le mot de passe doit contenir au moins 8 caractères." });
   }
 
   const { companyId } = await requireTenantStation(
@@ -62,7 +63,7 @@ export async function createPompiste(formData: FormData) {
     "Vous n'êtes pas autorisé à créer un compte pour cette station.",
   );
   if (requestedCompanyId !== companyId) {
-    return { success: false, error: "Vous n'êtes pas autorisé à créer un compte pour cette station." };
+    return safeJSON({ success: false, error: "Vous n'êtes pas autorisé à créer un compte pour cette station." });
   }
 
   try {
@@ -114,19 +115,19 @@ export async function createPompiste(formData: FormData) {
       return { success: true };
     });
 
-    if (!result.success) return result;
+    if (!result.success) return safeJSON(result);
     revalidatePath("/gerant/pompistes");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Error creating pompiste:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Erreur lors de la création du pompiste" };
+    return safeJSON({ success: false, error: error instanceof Error ? error.message : "Erreur lors de la création du pompiste" });
   }
 }
 
 export async function getControllerAccountSummary() {
   const controller = await getTenantUser(["CONTROLEUR"]);
   if (!controller) {
-    return { success: false as const, error: "Accès réservé au contrôleur de l'entreprise." };
+    return safeJSON({ success: false as const, error: "Accès réservé au contrôleur de l'entreprise." });
   }
 
   const [currentSubscription, companyUsers, companyStations] = await Promise.all([
@@ -158,7 +159,7 @@ export async function getControllerAccountSummary() {
     }),
   ]);
 
-  return {
+  return safeJSON({
     success: true as const,
     plan: currentSubscription?.plan ? {
       ...currentSubscription.plan,
@@ -170,7 +171,7 @@ export async function getControllerAccountSummary() {
       createdAt: u.createdAt.toISOString()
     })),
     stations: companyStations,
-  };
+  });
 }
 
 export async function createCompanyUser(input: {
@@ -182,7 +183,7 @@ export async function createCompanyUser(input: {
 }) {
   const controller = await getTenantUser(["CONTROLEUR"]);
   if (!controller) {
-    return { success: false, error: "Accès réservé au contrôleur de l'entreprise." };
+    return safeJSON({ success: false, error: "Accès réservé au contrôleur de l'entreprise." });
   }
 
   const name = String(input?.name || "").trim();
@@ -190,18 +191,18 @@ export async function createCompanyUser(input: {
   const password = String(input?.password || "");
   const role = String(input?.role || "");
   if (role === "PDG") {
-    return { success: false, error: "Un contrôleur ne peut pas créer un compte PDG. Cette création doit passer par la procédure d'administration de l'entreprise." };
+    return safeJSON({ success: false, error: "Un contrôleur ne peut pas créer un compte PDG. Cette création doit passer par la procédure d'administration de l'entreprise." });
   }
   if (!canControllerCreateCompanyRole(role)) {
-    return { success: false, error: "Le rôle sélectionné n'est pas autorisé pour un contrôleur. Seuls les rôles gérant et pompiste peuvent être créés ici." };
+    return safeJSON({ success: false, error: "Le rôle sélectionné n'est pas autorisé pour un contrôleur. Seuls les rôles gérant et pompiste peuvent être créés ici." });
   }
   if (!name || phone.length < 8 || phone.length > 15 || password.length < 8) {
-    return { success: false, error: "Vérifiez les informations, le rôle et le mot de passe (8 caractères minimum)." };
+    return safeJSON({ success: false, error: "Vérifiez les informations, le rôle et le mot de passe (8 caractères minimum)." });
   }
 
   const stationId = input.stationId;
   if (!stationId) {
-    return { success: false, error: "Sélectionnez une station pour ce rôle." };
+    return safeJSON({ success: false, error: "Sélectionnez une station pour ce rôle." });
   }
 
   try {
@@ -267,10 +268,10 @@ export async function createCompanyUser(input: {
       revalidatePath("/controleur/users");
       revalidatePath("/controleur/dashboard");
     }
-    return result;
+    return safeJSON(result);
   } catch (error) {
     console.error("Error creating company user:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Erreur lors de la création du compte." };
+    return safeJSON({ success: false, error: error instanceof Error ? error.message : "Erreur lors de la création du compte." });
   }
 }
 
@@ -304,13 +305,13 @@ export async function toggleUserStatus(userId: string, _currentStatus: string) {
       return true;
     });
     if (!updated) {
-      return { success: false, error: "Pompiste introuvable dans votre station." };
+      return safeJSON({ success: false, error: "Pompiste introuvable dans votre station." });
     }
 
     revalidatePath("/gerant/pompistes");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Error toggling user status:", error);
-    return { success: false, error: "Erreur lors de la modification du statut" };
+    return safeJSON({ success: false, error: "Erreur lors de la modification du statut" });
   }
 }

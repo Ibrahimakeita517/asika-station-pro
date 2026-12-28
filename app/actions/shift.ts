@@ -6,6 +6,7 @@ import { eq, and, desc, inArray, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { calculateVente } from "@/lib/calculations";
 import { requireTenantStation, type TenantStationContext } from "@/lib/tenant-security";
+import { safeJSON } from "@/lib/utils";
 
 type PompisteSessionUser = TenantStationContext["user"];
 
@@ -20,7 +21,7 @@ async function requirePompiste(): Promise<PompisteSessionUser> {
 async function assertPompisteStation(stationId: string) {
   const user = await requirePompiste();
   if (stationId !== user.stationId) {
-    throw new Error("Cette station n'appartient pas à votre compte.");
+    return safeJSON({ success: false, error: "Cette station n'appartient pas à votre compte." });
   }
   return user;
 }
@@ -58,7 +59,7 @@ export async function getCurrentStationPrices(stationId: string) {
       prices[p.fuelType] = p.price;
     }
   });
-  return prices;
+  return safeJSON(prices);
 }
 
 /**
@@ -72,7 +73,7 @@ export async function getAvailablePumps(stationId: string) {
       nozzles: true,
     },
   });
-  return result;
+  return safeJSON(result);
 }
 
 /**
@@ -86,7 +87,7 @@ export async function startShift(data: {
   try {
     const user = await assertPompisteStation(data.stationId);
     if (data.pompisteId !== user.id || data.selections.length === 0) {
-      return { success: false, error: "Les informations du service sont invalides." };
+      return safeJSON({ success: false, error: "Les informations du service sont invalides." });
     }
 
     const selectedNozzleIds = data.selections.map((selection) => selection.nozzleId);
@@ -98,7 +99,7 @@ export async function startShift(data: {
         eq(pumps.stationId, user.stationId),
       ));
     if (authorizedNozzles.length !== selectedNozzleIds.length) {
-      return { success: false, error: "Un ou plusieurs pistolets ne sont pas dans votre station." };
+      return safeJSON({ success: false, error: "Un ou plusieurs pistolets ne sont pas dans votre station." });
     }
 
     // 1. Créer le shift
@@ -134,10 +135,10 @@ export async function startShift(data: {
     }
 
     revalidatePath("/dashboard");
-    return { success: true, shiftId: newShift.id };
+    return safeJSON({ success: true, shiftId: newShift.id });
   } catch (error) {
     console.error("Erreur lors du démarrage du service:", error);
-    return { success: false, error: "Impossible de démarrer le service." };
+    return safeJSON({ success: false, error: "Impossible de démarrer le service." });
   }
 }
 
@@ -165,8 +166,8 @@ export async function getActiveShift(pompisteId: string) {
       }
     }
   });
-  if (!activeShift) return null;
-  return {
+  if (!activeShift) return safeJSON(null);
+  return safeJSON({
     ...activeShift,
     startTime: activeShift.startTime.toISOString(),
     endTime: activeShift.endTime?.toISOString() || null,
@@ -176,7 +177,7 @@ export async function getActiveShift(pompisteId: string) {
         ...reading,
         createdAt: reading.createdAt.toISOString(),
       })),
-  };
+  });
 }
 
 /**
@@ -192,9 +193,9 @@ export async function closeShift(shiftId: string, readings: { nozzleId: string; 
         eq(shifts.stationId, user.stationId),
       ),
     });
-    if (!shift) return { success: false, error: "Service introuvable pour votre compte." };
+    if (!shift) return safeJSON({ success: false, error: "Service introuvable pour votre compte." });
     if (!await stationOwnsNozzles(user.stationId, readings.map((reading) => reading.nozzleId))) {
-      return { success: false, error: "Un ou plusieurs pistolets ne sont pas dans votre station." };
+      return safeJSON({ success: false, error: "Un ou plusieurs pistolets ne sont pas dans votre station." });
     }
 
     let totalShiftAmount = 0;
@@ -254,10 +255,10 @@ export async function closeShift(shiftId: string, readings: { nozzleId: string; 
       ));
 
     revalidatePath("/dashboard");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Erreur lors de la clôture:", error);
-    return { success: false, error: "Erreur lors de la clôture du service." };
+    return safeJSON({ success: false, error: "Erreur lors de la clôture du service." });
   }
 }
 
@@ -274,9 +275,9 @@ export async function updateReadings(shiftId: string, readings: { nozzleId: stri
         eq(shifts.stationId, user.stationId),
       ),
     });
-    if (!shift) return { success: false, error: "Service introuvable pour votre compte." };
+    if (!shift) return safeJSON({ success: false, error: "Service introuvable pour votre compte." });
     if (!await stationOwnsNozzles(user.stationId, readings.map((reading) => reading.nozzleId))) {
-      return { success: false, error: "Un ou plusieurs pistolets ne sont pas dans votre station." };
+      return safeJSON({ success: false, error: "Un ou plusieurs pistolets ne sont pas dans votre station." });
     }
 
     let totalShiftAmount = 0;
@@ -319,9 +320,9 @@ export async function updateReadings(shiftId: string, readings: { nozzleId: stri
       ));
 
     revalidatePath("/dashboard");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
-    return { success: false, error: "Erreur lors de la mise à jour des relevés." };
+    return safeJSON({ success: false, error: "Erreur lors de la mise à jour des relevés." });
   }
 }
 
@@ -342,7 +343,7 @@ export async function initiateHandover(shiftId: string, readings: { nozzleId: st
       with: { pompiste: true }
     });
 
-    if (!shift) return { success: false, error: "Shift non trouvé" };
+    if (!shift) return safeJSON({ success: false, error: "Shift non trouvé" });
 
     // 1. On effectue d'abord une clôture technique du shift sortant avec le flag handover
     const closeResult = await closeShift(shiftId, readings, true);
@@ -374,9 +375,9 @@ export async function initiateHandover(shiftId: string, readings: { nozzleId: st
 
     revalidatePath("/handovers");
     revalidatePath("/gerant/dashboard");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
-    return { success: false, error: "Erreur lors de l'initiation de la passation." };
+    return safeJSON({ success: false, error: "Erreur lors de l'initiation de la passation." });
   }
 }
 
@@ -392,7 +393,7 @@ export async function acceptHandover(
   try {
     const user = await requirePompiste();
     if (incomingPompisteId !== user.id) {
-      return { success: false, error: "Vous ne pouvez accepter une passation que pour votre compte." };
+      return safeJSON({ success: false, error: "Vous ne pouvez accepter une passation que pour votre compte." });
     }
 
     const handover = await db.query.handovers.findFirst({
@@ -424,7 +425,7 @@ export async function acceptHandover(
       handover.status !== "PENDING" ||
       handover.outgoingShift.stationId !== user.stationId
     ) {
-      return { success: false, error: "Passation introuvable ou déjà complétée." };
+      return safeJSON({ success: false, error: "Passation introuvable ou déjà complétée." });
     }
 
     const outgoingShift = handover.outgoingShift;
@@ -486,7 +487,7 @@ export async function acceptHandover(
     });
 
     if (selections.length === 0) {
-        return { success: false, error: "Veuillez sélectionner au moins un pistolet à reprendre." };
+        return safeJSON({ success: false, error: "Veuillez sélectionner au moins un pistolet à reprendre." });
     }
 
     // 3. Démarrer le nouveau shift
@@ -508,10 +509,10 @@ export async function acceptHandover(
 
     revalidatePath("/dashboard");
     revalidatePath("/gerant/dashboard");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Erreur acceptHandover:", error);
-    return { success: false, error: "Erreur lors de la reprise de service." };
+    return safeJSON({ success: false, error: "Erreur lors de la reprise de service." });
   }
 }
 
@@ -539,7 +540,7 @@ export async function getShiftHistory(pompisteId: string) {
     },
     orderBy: [desc(shifts.startTime)],
     limit: 50
-  }).then((history) => history.map((shift) => ({
+  }).then((history) => safeJSON(history.map((shift) => ({
     ...shift,
     startTime: shift.startTime.toISOString(),
     endTime: shift.endTime?.toISOString() || null,
@@ -549,7 +550,7 @@ export async function getShiftHistory(pompisteId: string) {
         ...mr,
         createdAt: mr.createdAt.toISOString()
       })),
-  })));
+  }))));
 }
 
 export async function getPompisteSalesSummary() {
@@ -580,12 +581,12 @@ export async function getPompisteSalesSummary() {
       )),
   ]);
 
-  return {
+  return safeJSON({
     totalAmount: Number(shiftTotals?.totalAmount || 0),
     totalLiters: Number(readingTotals?.totalLiters || 0),
     shiftCount: Number(shiftTotals?.shiftCount || 0),
     totalUnpaidDebt: Number(debtTotals?.totalUnpaidDebt || 0),
-  };
+  });
 }
 
 /**
@@ -600,7 +601,7 @@ export async function getPendingHandovers(stationId: string, _assignedPumpId?: s
       eq(handovers.status, "PENDING"),
       eq(shifts.stationId, user.stationId),
     ));
-  if (pendingIds.length === 0) return [];
+  if (pendingIds.length === 0) return safeJSON([]);
 
   const results = await db.query.handovers.findMany({
     where: inArray(handovers.id, pendingIds.map((handover) => handover.id)),
@@ -646,7 +647,7 @@ export async function getPendingHandovers(stationId: string, _assignedPumpId?: s
     );
   }
 
-  return stationHandovers.map(h => ({
+  return safeJSON(stationHandovers.map(h => ({
     ...h,
     createdAt: h.createdAt.toISOString(),
     outgoingShift: {
@@ -667,5 +668,5 @@ export async function getPendingHandovers(stationId: string, _assignedPumpId?: s
       startTime: h.incomingShift.startTime.toISOString(),
       endTime: h.incomingShift.endTime?.toISOString() || null,
     } : null,
-  }));
+  })));
 }

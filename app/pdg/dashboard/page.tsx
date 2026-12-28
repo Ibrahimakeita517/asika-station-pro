@@ -20,6 +20,7 @@ import SalesTrendChart from "@/components/pdg/SalesTrendChart";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { CurrencyAmount } from "@/components/currency/TenantCurrencyProvider";
+import ExportGlobalPDF from "@/components/pdg/ExportGlobalPDF";
 
 export const dynamic = "force-dynamic";
 
@@ -29,9 +30,22 @@ export default async function PdgDashboard() {
     redirect('/login');
   }
 
-  const { stats: dbStats, pendingApprovals, budgets } = await getPdgDashboardStats();
-  const trends = await getGlobalTrends();
-  const perfTrend = await getGlobalPerformanceTrend();
+  const statsResponse = await getPdgDashboardStats();
+  const trendsResponse = await getGlobalTrends();
+  const perfTrendResponse = await getGlobalPerformanceTrend();
+
+  if (!statsResponse.success || !trendsResponse.success || !perfTrendResponse.success) {
+    return (
+      <div className="p-8 text-center">
+        <h2 className="text-xl font-bold text-red-600">Erreur de chargement</h2>
+        <p className="text-slate-500">{statsResponse.error || trendsResponse.error || perfTrendResponse.error}</p>
+      </div>
+    );
+  }
+
+  const { stats: dbStats, pendingApprovals, budgets } = statsResponse.data;
+  const trends = trendsResponse.data;
+  const perfTrend = perfTrendResponse.data;
 
   // Mapping des quotas depuis la DB
   const caBudget = budgets.find(b => b.category === 'REVENUE')?.planned || 55000000;
@@ -90,9 +104,12 @@ export default async function PdgDashboard() {
           <p className="text-brand-orange text-xs font-black uppercase tracking-[0.3em] mb-2">ASIKA STATIONS • Global</p>
           <h1 className="text-4xl font-black text-brand-black tracking-tighter">Pilotage <span className="text-slate-400">Réseau</span></h1>
         </div>
-        <div className="bg-white px-4 py-2 rounded-2xl border border-slate-100 shadow-sm">
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Date du jour</p>
-          <p className="text-sm font-bold text-brand-black">{format(new Date(), 'dd MMMM yyyy', { locale: fr })}</p>
+        <div className="flex items-center gap-4">
+          <ExportGlobalPDF stats={dbStats} quotas={quotas} />
+          <div className="bg-white px-4 py-2 rounded-2xl border border-slate-100 shadow-sm">
+            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Date du jour</p>
+            <p className="text-sm font-bold text-brand-black">{format(new Date(), 'dd MMMM yyyy', { locale: fr })}</p>
+          </div>
         </div>
       </div>
 

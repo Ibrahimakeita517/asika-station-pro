@@ -2,9 +2,9 @@
 
 import { cookies, headers } from "next/headers";
 import { db } from "@/db";
-import { platformSecurityEvents, users, companies, stations } from "@/db/schema";
-import { eq, or, sql } from "drizzle-orm";
-import { hashPassword, isHashedPassword, verifyPassword } from "@/lib/password";
+import { platformSecurityEvents, users } from "@/db/schema";
+import { eq, or } from "drizzle-orm";
+import { verifyPassword } from "@/lib/password";
 import { APP_SESSION_COOKIE, createSessionToken } from "@/lib/session";
 import { getSessionUser as getInternalSessionUser } from "@/lib/auth";
 import { getCompanySubscriptionStatus } from "@/lib/subscription";
@@ -12,141 +12,123 @@ import { sendAdminLoginAlert } from "@/lib/notifications";
 import { sendAdminLoginEmailAlert } from "@/lib/mail";
 import { verify } from "otplib";
 import { decrypt } from "@/lib/encryption";
+import { safeJSON } from "@/lib/utils";
 
 export const getCurrentUser = async () => {
-  const user = await getInternalSessionUser();
-  if (!user) return null;
+  try {
+    const user = await getInternalSessionUser();
+    if (!user) return safeJSON(null);
 
-  // Sérialisation des dates pour éviter les erreurs "Unexpected Response" sur Next.js 16
-  return {
-    ...user,
-    createdAt: user.createdAt instanceof Date ? user.createdAt.toISOString() : user.createdAt,
-  };
+    // On s'assure que tout est sérialisable et propre
+    return safeJSON({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      companyId: user.companyId || null,
+      stationId: user.stationId || null,
+      permissions: user.permissions || null,
+      status: user.status,
+      subscriptionExpired: user.subscriptionExpired || false,
+      subscriptionReason: user.subscriptionReason || null,
+      isGracePeriod: user.isGracePeriod || false,
+      createdAt: user.createdAt ? new Date(user.createdAt).toISOString() : null,
+    });
+  } catch (e) {
+    console.error("Error in getCurrentUser:", e);
+    return safeJSON(null);
+  }
 };
 
 export const loginAction = async (prevState: any, formData: FormData) => {
-  // 1. Collecte des données de requête immédiatement
-  const requestHeaders = await headers();
-  const cookieStore = await cookies();
-
-  const identifier = String(formData.get("email") || "").trim();
-  const password = String(formData.get("password") || "");
-  const normalizedPhone = identifier.replace(/\D/g, "");
-
-  const userAgent = requestHeaders.get("user-agent") || "Appareil inconnu";
-  const forwardedFor = requestHeaders.get("x-forwarded-for");
-  const ipAddress = forwardedFor?.split(",")[0]?.trim() || requestHeaders.get("x-real-ip") || "Inconnue";
-
-  let user;
   try {
-    const results = await db.select()
-      .from(users)
-      .where(identifier.includes("@")
+    // Collecte des headers au tout début
+    const h = await headers();
+    const userAgent = h.get("user-agent") || "Appareil inconnu";
+    const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "Inconnue";
+
+    const identifier = String(formData.get("email") || "").trim();
+    const password = String(formData.get("password") || "");
+    const normalizedPhone = identifier.replace(/\D/g, "");
+
+    // 1. Trouver l'utilisateur
+    const results = await db.select().from(users).where(
+      identifier.includes("@")
         ? eq(users.email, identifier.toLowerCase())
         : or(eq(users.phone, normalizedPhone), eq(users.email, identifier))
-      )
-      .limit(1);
-    user = results[0];
-  } catch (err) {
-    return { error: "Base de données inaccessible." };
-  }
+    ).limit(1);
 
-  // 2. Vérification Mot de passe
-  const passwordMatches = Boolean(user?.password && password && verifyPassword(password, user.password));
+    const user = results[0];
+    if (!user || !user.password || !verifyPassword(password, user.password)) {
+      return safeJSON({ error: "Identifiant ou mot de passe incorrect." });
+    }
 
-  if (!user || !passwordMatches) {
-    try {
-      await db.insert(platformSecurityEvents).values({
-        eventType: "LOGIN_BLOCKED",
-        identifier: identifier || null,
-        ipAddress,
-        userAgent,
+    if (user.status !== "ACTIVE") {
+      return safeJSON({ error: "Votre compte est désactivé. Contactez l'administrateur." });
+    }
+
+    // 2. Vérification 2FA
+    if (user.twoFactorEnabled) {
+      const code = String(formData.get("twoFactorCode") || "").trim();
+      if (!code) {
+        return safeJSON({ requires2FA: true, userId: user.id, email: identifier, password: password });
+      }
+      const isValid = verify({
+        token: code,
+        secret: user.twoFactorSecret ? decrypt(user.twoFactorSecret) : "",
       });
-    } catch (e) {}
-    return { error: "Identifiant ou mot de passe incorrect." };
-  }
-
-  if (user.status !== "ACTIVE") {
-    return { error: "Compte désactivé." };
-  }
-
-  // 3. Check 2FA
-  if (user.twoFactorEnabled) {
-    // If a 2FA code was provided, verify it
-    const twoFactorCode = String(formData.get("twoFactorCode") || "").trim();
-    if (!twoFactorCode) {
-      return { requires2FA: true, userId: user.id, email: identifier, password: password };
+      if (!isValid) {
+        return safeJSON({ requires2FA: true, userId: user.id, email: identifier, password: password, error: "Code 2FA invalide." });
+      }
     }
 
-    const isValid2FA = await verify({
-      token: twoFactorCode,
-      secret: user.twoFactorSecret ? decrypt(user.twoFactorSecret) : "",
-    });
-
-    if (!isValid2FA) {
-      return { requires2FA: true, userId: user.id, email: identifier, password: password, error: "Code 2FA incorrect." };
+    // 3. LOGIQUE D'EXPIRATION
+    const isPlatformAdmin = user.role === "ADMIN" || user.role === "SUPERADMIN";
+    if (!isPlatformAdmin && user.companyId) {
+      const status = await getCompanySubscriptionStatus(user.companyId);
+      if (!status.isValid) {
+        return safeJSON({
+          expired: true,
+          reason: status.reason, // "EXPIRED" ou "SUSPENDED"
+          companyName: status.company?.name || "Votre entreprise"
+        });
+      }
     }
-  }
 
-  // 4. Admin ou Client ?
-  const isPlatformAdmin = user.role === "ADMIN" || user.role === "SUPERADMIN";
+    // 4. Connexion réussie
+    const { token, expiresAt } = createSessionToken(user.id, user.sessionVersion);
+    const c = await cookies();
+    c.set(APP_SESSION_COOKIE, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      expires: new Date(expiresAt * 1000),
+    });
 
-  if (!isPlatformAdmin && user.companyId) {
-    const { isValid, company } = await getCompanySubscriptionStatus(user.companyId);
-    if (!isValid) {
-      return { expired: true, companyName: company?.name || "Entreprise" };
+    // Alertes de sécurité (non-bloquantes)
+    if (isPlatformAdmin) {
+      void sendAdminLoginEmailAlert(user.id, { ip, device: userAgent, email: user.email || identifier }).catch(() => {});
+      void sendAdminLoginAlert(user.id, { ip, device: userAgent }).catch(() => {});
     }
+
+    // Détermination de l'URL cible
+    let target = "/dashboard";
+    if (user.role === "GERANT") target = "/gerant/dashboard";
+    if (user.role === "CONTROLEUR") target = "/controleur/dashboard";
+    if (user.role === "PDG") target = "/pdg/dashboard";
+    if (isPlatformAdmin) target = "/superadmin/dashboard";
+
+    return safeJSON({ success: true, redirectTo: target });
+
+  } catch (error) {
+    console.error("Erreur critique login:", error);
+    return safeJSON({ error: "Une erreur serveur est survenue. Veuillez réessayer." });
   }
-
-  // 4. Création Session
-  const { token, expiresAt } = createSessionToken(user.id, user.sessionVersion);
-  cookieStore.set(APP_SESSION_COOKIE, token, {
-    httpOnly: true,
-    secure: false, // Important pour test IP locale
-    sameSite: "lax",
-    path: "/",
-    expires: new Date(expiresAt * 1000),
-  });
-
-  // 5. Alertes de Sécurité
-  if (isPlatformAdmin) {
-    console.log(`[AUTH] Tentative d'envoi d'alerte pour l'admin: ${user.email}`);
-
-    // On utilise Promise.allSettled pour s'assurer que les promesses sont lancées
-    // et on attend un tout petit peu ou on laisse le runtime gérer,
-    // mais on ajoute des logs de succès/erreur.
-    sendAdminLoginEmailAlert(user.id, {
-      ip: ipAddress,
-      device: userAgent,
-      email: user.email || identifier
-    }).then(res => {
-      console.log("[AUTH] Résultat Alerte Email:", res);
-    }).catch(e => {
-      console.error("[AUTH] Erreur critique Alerte Email:", e);
-    });
-
-    sendAdminLoginAlert(user.id, {
-      ip: ipAddress,
-      device: userAgent
-    }).then(res => {
-      console.log("[AUTH] Résultat Alerte Push:", res);
-    }).catch(e => {
-      console.error("[AUTH] Erreur critique Alerte Push:", e);
-    });
-  }
-
-  // 6. Redirection
-  let targetUrl = "/dashboard";
-  if (user.role === "GERANT") targetUrl = "/gerant/dashboard";
-  if (user.role === "CONTROLEUR") targetUrl = "/controleur/dashboard";
-  if (user.role === "PDG") targetUrl = "/pdg/dashboard";
-  if (isPlatformAdmin) targetUrl = "/superadmin/dashboard";
-
-  return { success: true, redirectTo: targetUrl };
-}
+};
 
 export const logoutAction = async () => {
-  const cookieStore = await cookies();
-  cookieStore.delete(APP_SESSION_COOKIE);
-  return { success: true };
+  const c = await cookies();
+  c.delete(APP_SESSION_COOKIE);
+  return safeJSON({ success: true });
 };

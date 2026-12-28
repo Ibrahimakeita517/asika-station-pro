@@ -6,6 +6,7 @@ import { desc, eq, and, inArray, sql, gte, lte } from "drizzle-orm";
 import { requireTenantStation, type TenantStationContext } from "@/lib/tenant-security";
 import { revalidatePath } from "next/cache";
 import { sendPushNotification } from "@/lib/push/notifications";
+import { safeJSON } from "@/lib/utils";
 
 type ManagerStationContext = TenantStationContext;
 
@@ -24,20 +25,20 @@ async function getManagerShiftIds(stationId: string) {
   return stationShifts.map((shift) => shift.id);
 }
 
-export async function getStationLogs(stationId: string, limit: number = 20) {
+export async function getStationLogs(stationId: string, limit: number = 20, search?: string, type?: string) {
   const { stationId: authorizedStationId } = await requireManagerStation(stationId);
   try {
     const shiftIds = await getManagerShiftIds(authorizedStationId);
     // On récupère les dernières activités de différents types
-    const fetchLimit = Math.max(limit, 50); // Fetch more to allow better sorting/merging
+    const fetchLimit = search ? 200 : Math.max(limit, 50); // Fetch more if searching to allow better filtering
     const [shiftLogs, cashLogs, deliveryLogs, expenseLogs] = await Promise.all([
-      db.query.shifts.findMany({
+      (!type || type === 'SERVICE') ? db.query.shifts.findMany({
         where: eq(shifts.stationId, authorizedStationId),
         with: { pompiste: true },
         orderBy: [desc(shifts.startTime)],
         limit: fetchLimit
-      }),
-      shiftIds.length
+      }) : Promise.resolve([]),
+      (!type || type === 'CASH') && shiftIds.length
         ? db.query.cashReceipts.findMany({
             where: and(
               eq(cashReceipts.status, "COMPLETED"),
@@ -51,22 +52,22 @@ export async function getStationLogs(stationId: string, limit: number = 20) {
             limit: fetchLimit
           })
         : Promise.resolve([]),
-      db.query.deliveries.findMany({
+      (!type || type === 'DELIVERY') ? db.query.deliveries.findMany({
         where: eq(deliveries.stationId, authorizedStationId),
         with: { receivedBy: true },
         orderBy: [desc(deliveries.receivedAt)],
         limit: fetchLimit
-      }),
-      db.query.expenses.findMany({
+      }) : Promise.resolve([]),
+      (!type || type === 'EXPENSE') ? db.query.expenses.findMany({
         where: eq(expenses.stationId, authorizedStationId),
         with: { recordedBy: true },
         orderBy: [desc(expenses.date)],
         limit: fetchLimit
-      })
+      }) : Promise.resolve([])
     ]);
 
     // Fusionner et formater les logs
-    const allLogs = [
+    let allLogs = [
       ...shiftLogs.map(s => ({
         id: s.id,
         type: "SERVICE",
@@ -99,12 +100,23 @@ export async function getStationLogs(stationId: string, limit: number = 20) {
         date: e.date.toISOString(),
         user: e.recordedBy.name
       }))
-    ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    ];
 
-    return allLogs.slice(0, 20);
+    if (search) {
+      const s = search.toLowerCase();
+      allLogs = allLogs.filter(log =>
+        log.title.toLowerCase().includes(s) ||
+        log.description.toLowerCase().includes(s) ||
+        log.user.toLowerCase().includes(s)
+      );
+    }
+
+    allLogs.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    return safeJSON(allLogs.slice(0, limit));
   } catch (error) {
     console.error("Error fetching logs:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -157,7 +169,7 @@ export async function getManagerDashboardStats(stationId: string, period: 'today
       with: { pompiste: true }
     });
 
-    return {
+    return safeJSON({
       commercial: {
         theoretical: totalTheoretical,
         received: totalReceived,
@@ -176,17 +188,17 @@ export async function getManagerDashboardStats(stationId: string, period: 'today
         activePompistes: activeShifts.length,
         activePumps: new Set(activeShifts.map(s => s.id)).size
       }
-    };
+    });
   } catch (error) {
     console.error("Error fetching dashboard stats:", error);
-    return null;
+    return safeJSON(null);
   }
 }
 
 export async function getPompistesWithPumps(stationId: string) {
   const { stationId: authorizedStationId } = await requireManagerStation(stationId);
   try {
-    return await db.select({
+    const data = await db.select({
       id: users.id,
       name: users.name,
       email: users.email,
@@ -194,9 +206,10 @@ export async function getPompistesWithPumps(stationId: string) {
     })
     .from(users)
     .where(and(eq(users.stationId, authorizedStationId), eq(users.role, 'POMPISTE')));
+    return safeJSON(data);
   } catch (error) {
     console.error("Error fetching pompistes:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -223,7 +236,7 @@ export async function getStationExpenses(stationId: string, search?: string, cat
 
     const whereClause = and(...conditions);
 
-    return await db.query.expenses.findMany({
+    const data = await db.query.expenses.findMany({
       where: whereClause,
       orderBy: [desc(expenses.date)],
       with: {
@@ -231,9 +244,10 @@ export async function getStationExpenses(stationId: string, search?: string, cat
       },
       limit: 100
     });
+    return safeJSON(data);
   } catch (error) {
     console.error("Error fetching expenses:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -244,7 +258,7 @@ export async function getStationDeliveries(stationId: string, search?: string) {
       ? and(eq(deliveries.stationId, authorizedStationId), sql`${deliveries.deliveryNoteRef} ILIKE ${'%' + search + '%'}`)
       : eq(deliveries.stationId, authorizedStationId);
 
-    return await db.query.deliveries.findMany({
+    const data = await db.query.deliveries.findMany({
       where: whereClause,
       orderBy: [desc(deliveries.receivedAt)],
       with: {
@@ -253,19 +267,21 @@ export async function getStationDeliveries(stationId: string, search?: string) {
         receivedBy: true
       }
     });
+    return safeJSON(data);
   } catch (error) {
     console.error("Error fetching deliveries:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
 export async function getStationPumps(stationId: string) {
   const { stationId: authorizedStationId } = await requireManagerStation(stationId);
   try {
-    return await db.select().from(pumps).where(eq(pumps.stationId, authorizedStationId));
+    const data = await db.select().from(pumps).where(eq(pumps.stationId, authorizedStationId));
+    return safeJSON(data);
   } catch (error) {
     console.error("Error fetching pumps:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -286,10 +302,10 @@ export async function resolveAnomaly(anomalyId: string, resolutionNote: string, 
 
     revalidatePath('/gerant/anomalies');
     revalidatePath('/gerant/dashboard');
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Erreur résolution anomalie:", error);
-    return { success: false, error: "Erreur lors de la résolution" };
+    return safeJSON({ success: false, error: "Erreur lors de la résolution" });
   }
 }
 
@@ -306,7 +322,7 @@ export async function updatePompisteAssignment(pompisteId: string, pumpId: strin
       ))
       .limit(1);
     if (!pompiste) {
-      return { success: false, error: "Pompiste introuvable dans votre station." };
+      return safeJSON({ success: false, error: "Pompiste introuvable dans votre station." });
     }
 
     if (pumpId) {
@@ -314,7 +330,7 @@ export async function updatePompisteAssignment(pompisteId: string, pumpId: strin
         .from(pumps)
         .where(and(eq(pumps.id, pumpId), eq(pumps.stationId, stationId)))
         .limit(1);
-      if (!pump) return { success: false, error: "La pompe sélectionnée ne dépend pas de votre station." };
+      if (!pump) return safeJSON({ success: false, error: "La pompe sélectionnée ne dépend pas de votre station." });
     }
 
     await db.update(users)
@@ -335,9 +351,9 @@ export async function updatePompisteAssignment(pompisteId: string, pumpId: strin
 
     revalidatePath('/gerant/assignments');
     revalidatePath('/dashboard');
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Erreur assignation:", error);
-    return { success: false, error: "Erreur lors de l'assignation" };
+    return safeJSON({ success: false, error: "Erreur lors de l'assignation" });
   }
 }

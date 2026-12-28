@@ -15,7 +15,18 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 
 export default async function PdgStocksPage() {
-  const { stockSummary, recentDeliveries, criticalAnomalies } = await getGlobalStockStatus();
+  const response = await getGlobalStockStatus();
+
+  if (!response.success) {
+    return (
+      <div className="p-8 text-center">
+        <h2 className="text-xl font-bold text-red-600">Erreur</h2>
+        <p className="text-slate-500">{response.error}</p>
+      </div>
+    );
+  }
+
+  const { stockSummary, recentDeliveries, criticalAnomalies } = response.data;
 
   return (
     <div className="space-y-8 pb-10">

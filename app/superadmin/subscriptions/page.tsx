@@ -276,7 +276,7 @@ export default function SubscriptionsPage() {
                   maxLength={120}
                   defaultValue={editingPlan?.name ?? ""}
                   placeholder="Ex. Professionnelle"
-                  className="w-full rounded-xl border border-neutral-200 px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
                 />
               </div>
 
@@ -288,7 +288,7 @@ export default function SubscriptionsPage() {
                   maxLength={1000}
                   rows={2}
                   defaultValue={editingPlan?.description ?? ""}
-                  className="w-full rounded-xl border border-neutral-200 px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
                 />
               </div>
 
@@ -356,7 +356,7 @@ export default function SubscriptionsPage() {
                   rows={2}
                   defaultValue={editingPlan?.features ?? ""}
                   placeholder="Rapports avancés, Support prioritaire"
-                  className="w-full rounded-xl border border-neutral-200 px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
                 />
               </div>
 
@@ -366,7 +366,7 @@ export default function SubscriptionsPage() {
                   id="plan-status"
                   name="status"
                   defaultValue={editingPlan?.status ?? "ACTIVE"}
-                  className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
                 >
                   <option value="ACTIVE">Active</option>
                   <option value="INACTIVE">Inactive</option>

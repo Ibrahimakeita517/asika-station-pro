@@ -16,12 +16,14 @@ import {
   platformAuditLogs,
   platformSecurityEvents,
   platformSettings,
+  notifications,
 } from "@/db/schema";
 import { eq, sql, desc, count, sum, and, gte, lt, or, inArray } from "drizzle-orm";
 import { hashPassword } from "@/lib/password";
 import { requirePlatformAdmin as requirePlatformAdminContext } from "@/lib/tenant-security";
-import { DEFAULT_TRIAL_PERIOD_DAYS } from "@/lib/subscription-policy";
+import { DEFAULT_TRIAL_PERIOD_DAYS, canCompanyAccess } from "@/lib/subscription-policy";
 import { isCompanyStatusAccessible } from "@/lib/tenant-policy";
+import { safeJSON } from "@/lib/utils";
 
 const requirePlatformAdmin = requirePlatformAdminContext;
 
@@ -36,7 +38,7 @@ export async function createPlatformAdmin(data: {
 
   // Seul un SUPERADMIN peut créer un autre SUPERADMIN
   if (data.role === "SUPERADMIN" && admin.role !== "SUPERADMIN") {
-    throw new Error("Seul un Super Administrateur peut créer un autre Super Administrateur.");
+    return safeJSON({ success: false, error: "Seul un Super Administrateur peut créer un autre Super Administrateur." });
   }
 
   const email = data.email.toLowerCase().trim();
@@ -45,7 +47,7 @@ export async function createPlatformAdmin(data: {
   });
 
   if (existing) {
-    throw new Error("Cet email est déjà utilisé.");
+    return safeJSON({ success: false, error: "Cet email est déjà utilisé." });
   }
 
   const userId = `admin_${randomUUID()}`;
@@ -70,7 +72,7 @@ export async function createPlatformAdmin(data: {
   });
 
   revalidatePath("/superadmin/admins");
-  return { success: true };
+  return safeJSON({ success: true });
 }
 
 export async function updatePlatformAdmin(userId: string, data: {
@@ -84,7 +86,7 @@ export async function updatePlatformAdmin(userId: string, data: {
 
   // Seul un SUPERADMIN peut promouvoir/modifier un autre SUPERADMIN
   if (data.role === "SUPERADMIN" && admin.role !== "SUPERADMIN") {
-    throw new Error("Seul un Super Administrateur peut gérer un autre Super Administrateur.");
+    return safeJSON({ success: false, error: "Seul un Super Administrateur peut gérer un autre Super Administrateur." });
   }
 
   const email = data.email.toLowerCase().trim();
@@ -95,13 +97,13 @@ export async function updatePlatformAdmin(userId: string, data: {
   });
 
   if (existing) {
-    throw new Error("Cet email est déjà utilisé par un autre compte.");
+    return safeJSON({ success: false, error: "Cet email est déjà utilisé par un autre compte." });
   }
 
   const oldUser = await db.query.users.findFirst({
     where: eq(users.id, userId)
   });
-  if (!oldUser) throw new Error("Utilisateur introuvable");
+  if (!oldUser) return safeJSON({ success: false, error: "Utilisateur introuvable" });
 
   const updateData: any = {
     name: data.name,
@@ -140,12 +142,12 @@ export async function updatePlatformAdmin(userId: string, data: {
   });
 
   revalidatePath("/superadmin/admins");
-  return { success: true };
+  return safeJSON({ success: true });
 }
 
 export async function updateUserStatus(userId: string, status: "ACTIVE" | "INACTIVE") {
   const admin = await requirePlatformAdmin();
-  if (!["ACTIVE", "INACTIVE"].includes(status)) throw new Error("Statut invalide");
+  if (!["ACTIVE", "INACTIVE"].includes(status)) return safeJSON({ success: false, error: "Statut invalide" });
 
   const oldUser = await db.query.users.findFirst({
     where: eq(users.id, userId),
@@ -168,7 +170,7 @@ export async function updateUserStatus(userId: string, status: "ACTIVE" | "INACT
   });
 
   revalidatePath("/superadmin/admins");
-  return { success: true };
+  return safeJSON({ success: true });
 }
 
 export async function deleteUser(userId: string) {
@@ -176,7 +178,7 @@ export async function deleteUser(userId: string) {
 
   // Sécurité : Un admin ne peut pas se supprimer lui-même
   if (admin.id === userId) {
-    throw new Error("Vous ne pouvez pas supprimer votre propre compte.");
+    return safeJSON({ success: false, error: "Vous ne pouvez pas supprimer votre propre compte." });
   }
 
   const oldUser = await db.query.users.findFirst({
@@ -196,15 +198,19 @@ export async function deleteUser(userId: string) {
   });
 
   revalidatePath("/superadmin/admins");
-  return { success: true };
+  return safeJSON({ success: true });
 }
 
-export async function getSuperAdminStats(year = new Date().getFullYear()) {
+export async function getSuperAdminStats(year = new Date().getFullYear(), days = 30) {
   await requirePlatformAdmin();
 
   if (!Number.isInteger(year) || year < 2000 || year > 2100) {
-    throw new Error("Année de rapport invalide.");
+    return safeJSON({ error: "Année de rapport invalide." });
   }
+
+  const now = new Date();
+  const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  const lastPeriodSince = new Date(since.getTime() - days * 24 * 60 * 60 * 1000);
 
   const [totalCompanies] = await db.select({ value: count() }).from(companies);
   const [activeCompanies] = await db
@@ -218,6 +224,14 @@ export async function getSuperAdminStats(year = new Date().getFullYear()) {
   const [totalStations] = await db.select({ value: count() }).from(stations);
   const [totalUsers] = await db.select({ value: count() }).from(users);
 
+  // Stats for growth (last 30 days vs previous 30 days)
+  const [newCompaniesCurrent] = await db.select({ value: count() }).from(companies).where(gte(companies.createdAt, since));
+  const [newCompaniesPrevious] = await db.select({ value: count() }).from(companies).where(and(gte(companies.createdAt, lastPeriodSince), lt(companies.createdAt, since)));
+
+  const growth = newCompaniesPrevious.value > 0
+    ? ((newCompaniesCurrent.value - newCompaniesPrevious.value) / newCompaniesPrevious.value) * 100
+    : newCompaniesCurrent.value * 100;
+
   const [activeSubscriptions] = await db
     .select({ value: count() })
     .from(subscriptions)
@@ -227,6 +241,11 @@ export async function getSuperAdminStats(year = new Date().getFullYear()) {
     .select({ value: sum(subscriptionPayments.amount) })
     .from(subscriptionPayments)
     .where(eq(subscriptionPayments.status, "CONFIRMED"));
+
+  const [revenueCurrentPeriod] = await db
+    .select({ value: sum(subscriptionPayments.amount) })
+    .from(subscriptionPayments)
+    .where(and(eq(subscriptionPayments.status, "CONFIRMED"), gte(subscriptionPayments.paymentDate, since)));
 
   const [pendingPaymentsCount] = await db
     .select({ value: count() })
@@ -276,7 +295,10 @@ export async function getSuperAdminStats(year = new Date().getFullYear()) {
     amount: revenueByMonth.get(index + 1) || 0,
   }));
 
-  return {
+  const conversionRate = totalCompanies.value > 0 ? (activeCompanies.value / totalCompanies.value) * 100 : 0;
+  const avgRevenuePerClient = activeCompanies.value > 0 ? Number(totalRevenueResult.value || 0) / activeCompanies.value : 0;
+
+  return safeJSON({
     totalCompanies: totalCompanies.value,
     activeCompanies: activeCompanies.value,
     trialCompanies: trialCompanies.value,
@@ -284,7 +306,11 @@ export async function getSuperAdminStats(year = new Date().getFullYear()) {
     totalUsers: totalUsers.value,
     activeSubscriptions: activeSubscriptions.value,
     totalRevenue: totalRevenueResult.value || "0",
+    revenueCurrentPeriod: revenueCurrentPeriod.value || "0",
     pendingPayments: pendingPaymentsCount.value,
+    growth: growth.toFixed(1),
+    conversionRate: conversionRate.toFixed(1),
+    avgRevenuePerClient: Math.round(avgRevenuePerClient),
     recentPayments: recentPayments.map(p => ({
       ...p,
       paymentDate: p.paymentDate.toISOString(),
@@ -300,8 +326,9 @@ export async function getSuperAdminStats(year = new Date().getFullYear()) {
       percent: totalCompanies.value > 0 ? (Number(p.count) / totalCompanies.value) * 100 : 0
     })),
     revenueHistory,
-  };
+  });
 }
+
 
 export async function getPlatformHealth() {
   await requirePlatformAdmin();
@@ -328,16 +355,16 @@ export async function getPlatformHealth() {
     columns: { createdAt: true },
   });
 
-  return {
+  return safeJSON({
     databaseLatencyMs,
     blockedLoginsLast24Hours: blockedLogins.value,
     latestBackupAt: latestBackup?.createdAt?.toISOString() ?? null,
-  };
+  });
 }
 
 export async function getCompanyById(id: string) {
   await requirePlatformAdmin();
-  if (!isValidCompanyId(id)) throw new Error("ID invalide");
+  if (!isValidCompanyId(id)) return safeJSON({ error: "ID invalide" });
 
   const company = await db.query.companies.findFirst({
     where: eq(companies.id, id),
@@ -351,11 +378,11 @@ export async function getCompanyById(id: string) {
     }
   });
 
-  if (!company) throw new Error("Entreprise introuvable");
+  if (!company) return safeJSON({ error: "Entreprise introuvable" });
 
   const currentSubscription = company.subscriptions[0] || null;
 
-  return {
+  return safeJSON({
     ...company,
     createdAt: company.createdAt.toISOString(),
     subscriptions: company.subscriptions.map(s => ({
@@ -372,15 +399,18 @@ export async function getCompanyById(id: string) {
       endDate: currentSubscription.endDate.toISOString(),
       createdAt: currentSubscription.createdAt.toISOString()
     } : null
-  };
+  });
 }
 
 export async function getCompanyPaymentHistory(companyId: string) {
   await requirePlatformAdmin();
-  if (!isValidCompanyId(companyId)) throw new Error("ID invalide");
+  if (!isValidCompanyId(companyId)) return safeJSON({ error: "ID invalide" });
 
   const payments = await db.query.subscriptionPayments.findMany({
     where: eq(subscriptionPayments.companyId, companyId),
+    with: {
+      company: true
+    },
     orderBy: [desc(subscriptionPayments.paymentDate)],
     limit: 24
   });
@@ -399,7 +429,7 @@ export async function getCompanyPaymentHistory(companyId: string) {
   .groupBy(sql`TO_CHAR(${subscriptionPayments.paymentDate}, 'MM/YY')`)
   .orderBy(sql`MIN(${subscriptionPayments.paymentDate})`);
 
-  return {
+  return safeJSON({
     payments: payments.map(p => ({
       ...p,
       paymentDate: p.paymentDate.toISOString(),
@@ -410,19 +440,19 @@ export async function getCompanyPaymentHistory(companyId: string) {
       amount: Number(s.total || 0),
       count: Number(s.count || 0)
     }))
-  };
+  });
 }
 
 export async function setCompanyTrial(companyId: string, days: number) {
   await requirePlatformAdmin();
-  if (days <= 0) throw new Error("Le nombre de jours doit être supérieur à 0");
+  if (days <= 0) return safeJSON({ success: false, error: "Le nombre de jours doit être supérieur à 0" });
 
   const endDate = new Date();
   endDate.setDate(endDate.getDate() + days);
 
   // On cherche un plan "BASIC" ou le premier disponible pour l'essai
   const plans = await db.select().from(subscriptionPlans).limit(1);
-  if (plans.length === 0) throw new Error("Aucun plan disponible pour créer l'essai");
+  if (plans.length === 0) return safeJSON({ success: false, error: "Aucun plan disponible pour créer l'essai" });
 
   await db.transaction(async (tx) => {
     await tx.update(companies).set({ status: "TRIAL" }).where(eq(companies.id, companyId));
@@ -441,44 +471,102 @@ export async function setCompanyTrial(companyId: string, days: number) {
   });
 
   revalidatePath("/superadmin/companies");
-  return { success: true };
+  return safeJSON({ success: true });
 }
 
 export async function getCompaniesList() {
-  await requirePlatformAdmin();
-  const data = await db.query.companies.findMany({
-    orderBy: [desc(companies.createdAt)],
-  });
+  try {
+    await requirePlatformAdmin();
 
-  // Manually count stations and users for each company
-  const results = await Promise.all(data.map(async (company) => {
-    const [stationsCount] = await db.select({ value: count() }).from(stations).where(eq(stations.companyId, company.id));
-    const [usersCount] = await db.select({ value: count() }).from(users).where(eq(users.companyId, company.id));
+    const [settings] = await db
+      .select({ gracePeriodDays: platformSettings.gracePeriodDays })
+      .from(platformSettings)
+      .orderBy(desc(platformSettings.updatedAt))
+      .limit(1);
+    const gracePeriodDays = settings?.gracePeriodDays ?? 3;
 
-    // Get current subscription
-    const currentSub = await db.query.subscriptions.findFirst({
-      where: eq(subscriptions.companyId, company.id),
-      orderBy: [desc(subscriptions.createdAt)],
-      with: {
-        plan: true
-      }
-    });
+    const data = await db
+      .select()
+      .from(companies)
+      .orderBy(desc(companies.createdAt));
+
+    const now = new Date();
+
+    // Manually count stations and users for each company
+    const results = await Promise.all(data.map(async (company) => {
+      const [stationsCount] = await db.select({ value: count() }).from(stations).where(eq(stations.companyId, company.id));
+      const [usersCount] = await db.select({ value: count() }).from(users).where(eq(users.companyId, company.id));
+
+      // Get all relevant subscriptions for access check
+      const activeAndPendingSubs = await db.select({
+        status: subscriptions.status,
+      startDate: subscriptions.startDate,
+      endDate: subscriptions.endDate,
+    })
+      .from(subscriptions)
+      .where(and(
+        eq(subscriptions.companyId, company.id),
+        inArray(subscriptions.status, ["ACTIVE", "PENDING"]),
+      ));
+
+    // Get current subscription for UI display
+    const currentSub = await db
+      .select({
+        id: subscriptions.id,
+        status: subscriptions.status,
+        startDate: subscriptions.startDate,
+        endDate: subscriptions.endDate,
+        createdAt: subscriptions.createdAt,
+        planName: subscriptionPlans.name,
+      })
+      .from(subscriptions)
+      .leftJoin(subscriptionPlans, eq(subscriptions.planId, subscriptionPlans.id))
+      .where(eq(subscriptions.companyId, company.id))
+      .orderBy(desc(subscriptions.createdAt))
+      .limit(1);
+
+    const subData = currentSub[0] ? {
+      ...currentSub[0],
+      plan: { name: currentSub[0].planName }
+    } : null;
+
+    const hasAccess = canCompanyAccess(
+      { status: company.status, createdAt: company.createdAt },
+      activeAndPendingSubs,
+      gracePeriodDays,
+      now
+    );
+
+    // Dynamic status: If DB says ACTIVE/TRIAL but check fails -> EXPIRED
+    let displayStatus = company.status;
+    if (!hasAccess && (company.status === "ACTIVE" || company.status === "TRIAL")) {
+      displayStatus = "EXPIRED";
+    }
 
     return {
       ...company,
+      status: displayStatus,
+      dbStatus: company.status, // Keep original status just in case
       createdAt: company.createdAt.toISOString(),
       stationsCount: stationsCount.value,
       usersCount: usersCount.value,
-      currentSubscription: currentSub ? {
-        ...currentSub,
-        startDate: currentSub.startDate.toISOString(),
-        endDate: currentSub.endDate.toISOString(),
-        createdAt: currentSub.createdAt.toISOString(),
+      currentSubscription: subData ? {
+        ...subData,
+        startDate: subData.startDate.toISOString(),
+        endDate: subData.endDate.toISOString(),
+        createdAt: subData.createdAt.toISOString(),
       } : null
     };
   }));
 
-  return results;
+    return safeJSON({ success: true, data: results });
+  } catch (error: any) {
+    console.error("Error fetching companies list:", error);
+    return safeJSON({
+      success: false,
+      error: error.message || "Erreur lors de la récupération des entreprises"
+    });
+  }
 }
 
 function isValidCompanyId(companyId: string) {
@@ -486,37 +574,30 @@ function isValidCompanyId(companyId: string) {
 }
 
 export async function getCompanyPdgUsers(companyId: string) {
-  await requirePlatformAdmin();
-  if (typeof companyId !== "string" || !isValidCompanyId(companyId)) {
-    throw new Error("Identifiant d'entreprise invalide.");
+  try {
+    await requirePlatformAdmin();
+    if (typeof companyId !== "string" || !isValidCompanyId(companyId)) {
+      return safeJSON({ success: false, error: "Identifiant d'entreprise invalide." });
+    }
+
+    const pdgs = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.companyId, companyId), eq(users.role, "PDG")));
+
+    return safeJSON(pdgs.map(u => ({
+      ...u,
+      createdAt: u.createdAt.toISOString(),
+    })));
+  } catch (error: any) {
+    console.error("Error fetching PDG users:", error);
+    return safeJSON({
+      success: false,
+      error: error.message || "Erreur lors de la récupération des utilisateurs"
+    });
   }
-
-  const [company] = await db.select({ id: companies.id })
-    .from(companies)
-    .where(eq(companies.id, companyId))
-    .limit(1);
-  if (!company) throw new Error("Entreprise introuvable.");
-
-  const pdgUsers = await db.query.users.findMany({
-    where: and(
-      eq(users.companyId, companyId),
-      eq(users.role, "PDG"),
-    ),
-    columns: {
-      id: true,
-      name: true,
-      phone: true,
-      status: true,
-      createdAt: true,
-    },
-    orderBy: [desc(users.createdAt)],
-  });
-
-  return pdgUsers.map(u => ({
-    ...u,
-    createdAt: u.createdAt.toISOString()
-  }));
 }
+
 
 export async function createCompanyPdgAccount(data: {
   companyId: string;
@@ -526,7 +607,7 @@ export async function createCompanyPdgAccount(data: {
 }) {
   const admin = await requirePlatformAdmin();
   if (!data || typeof data !== "object") {
-    throw new Error("Les informations du compte PDG sont invalides.");
+    return safeJSON({ success: false, error: "Les informations du compte PDG sont invalides." });
   }
 
   const companyId = typeof data.companyId === "string" ? data.companyId.trim() : "";
@@ -613,23 +694,23 @@ export async function createCompanyPdgAccount(data: {
     });
 
     if (result.success) revalidatePath("/superadmin/companies");
-    return {
+    return safeJSON({
       ...result,
       user: result.user ? {
         ...result.user,
         createdAt: new Date().toISOString() // Or fetch if needed, but it's a new user
       } : undefined
-    };
+    });
   } catch (error) {
     console.error("Error creating company PDG account:", error);
-    return { success: false as const, error: "Une erreur est survenue pendant la création du compte PDG." };
+    return safeJSON({ success: false as const, error: "Une erreur est survenue pendant la création du compte PDG." });
   }
 }
 
 export async function createCompany(data: { name: string; email?: string; phone?: string; address?: string; nif?: string }) {
   const admin = await requirePlatformAdmin();
   const name = data?.name?.trim();
-  if (!name) throw new Error("Le nom de l'entreprise est obligatoire.");
+  if (!name) return safeJSON({ success: false, error: "Le nom de l'entreprise est obligatoire." });
 
   const result = await db.transaction(async (tx) => {
     const [newCompany] = await tx.insert(companies).values({
@@ -653,10 +734,10 @@ export async function createCompany(data: { name: string; email?: string; phone?
   });
 
   revalidatePath("/superadmin/companies");
-  return {
+  return safeJSON({
     ...result,
     createdAt: result.createdAt.toISOString()
-  };
+  });
 }
 
 export async function updateCompanyStatus(
@@ -665,7 +746,7 @@ export async function updateCompanyStatus(
 ) {
   const admin = await requirePlatformAdmin();
   if (!["TRIAL", "ACTIVE", "SUSPENDED", "EXPIRED", "ARCHIVED"].includes(status)) {
-    throw new Error("Statut d'entreprise invalide.");
+    return safeJSON({ success: false, error: "Statut d'entreprise invalide." });
   }
 
   const oldCompany = await db.query.companies.findFirst({
@@ -694,10 +775,10 @@ export async function updateCompanyStatus(
   revalidatePath("/superadmin/companies");
   revalidatePath(`/superadmin/companies/${companyId}`);
 
-  return result.map(c => ({
+  return safeJSON(result.map(c => ({
     ...c,
     createdAt: c.createdAt.toISOString()
-  }));
+  })));
 }
 
 export async function getSubscriptionPlans() {
@@ -705,7 +786,7 @@ export async function getSubscriptionPlans() {
   const plans = await db.query.subscriptionPlans.findMany({
     orderBy: [desc(subscriptionPlans.price)],
   });
-  return plans.map(p => ({ ...p, createdAt: p.createdAt.toISOString() }));
+  return safeJSON(plans.map(p => ({ ...p, createdAt: p.createdAt.toISOString() })));
 }
 
 export async function getActiveSubscriptionPlans() {
@@ -714,7 +795,7 @@ export async function getActiveSubscriptionPlans() {
     where: eq(subscriptionPlans.status, "ACTIVE"),
     orderBy: [desc(subscriptionPlans.price)],
   });
-  return plans.map(p => ({ ...p, createdAt: p.createdAt.toISOString() }));
+  return safeJSON(plans.map(p => ({ ...p, createdAt: p.createdAt.toISOString() })));
 }
 
 type SubscriptionPlanInput = {
@@ -730,7 +811,7 @@ type SubscriptionPlanInput = {
 
 function validateSubscriptionPlanInput(value: unknown): SubscriptionPlanInput {
   if (typeof value !== "object" || value === null) {
-    throw new Error("Les informations de la formule sont invalides.");
+    return { success: false, error: "Les informations de la formule sont invalides." } as any;
   }
 
   const plan = value as Record<string, unknown>;
@@ -744,27 +825,27 @@ function validateSubscriptionPlanInput(value: unknown): SubscriptionPlanInput {
     typeof plan.features !== "string" ||
     (plan.status !== "ACTIVE" && plan.status !== "INACTIVE")
   ) {
-    throw new Error("Les informations de la formule sont invalides.");
+    return { success: false, error: "Les informations de la formule sont invalides." } as any;
   }
 
   const name = plan.name.trim();
   if (!name || name.length > 120) {
-    throw new Error("Le nom de la formule doit contenir entre 1 et 120 caractères.");
+    return { success: false, error: "Le nom de la formule doit contenir entre 1 et 120 caractères." } as any;
   }
   if (!Number.isFinite(plan.price) || plan.price <= 0) {
-    throw new Error("Le tarif doit être un nombre supérieur à zéro.");
+    return { success: false, error: "Le tarif doit être un nombre supérieur à zéro." } as any;
   }
   if (!Number.isInteger(plan.durationDays) || plan.durationDays <= 0) {
-    throw new Error("La durée doit être un nombre entier supérieur à zéro.");
+    return { success: false, error: "La durée doit être un nombre entier supérieur à zéro." } as any;
   }
   if (!Number.isInteger(plan.maxStations) || plan.maxStations < 1) {
-    throw new Error("Le nombre de stations doit être un entier supérieur à zéro.");
+    return { success: false, error: "Le nombre de stations doit être un entier supérieur à zéro." } as any;
   }
   if (!Number.isInteger(plan.maxUsers) || plan.maxUsers < 1) {
-    throw new Error("Le nombre d'utilisateurs doit être un entier supérieur à zéro.");
+    return { success: false, error: "Le nombre d'utilisateurs doit être un entier supérieur à zéro." } as any;
   }
   if (plan.description.length > 1000 || plan.features.length > 1000) {
-    throw new Error("La description et les fonctionnalités ne peuvent pas dépasser 1000 caractères.");
+    return { success: false, error: "La description et les fonctionnalités ne peuvent pas dépasser 1000 caractères." } as any;
   }
 
   return {
@@ -781,7 +862,7 @@ function validateSubscriptionPlanInput(value: unknown): SubscriptionPlanInput {
 
 function validateSubscriptionPlanId(planId: string) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(planId)) {
-    throw new Error("Identifiant de formule invalide.");
+    return { success: false, error: "Identifiant de formule invalide." } as any;
   }
 }
 
@@ -809,10 +890,10 @@ export async function createSubscriptionPlan(data: SubscriptionPlanInput) {
   });
 
   revalidatePath("/superadmin/plans");
-  return {
+  return safeJSON({
     ...result,
     createdAt: result.createdAt.toISOString()
-  };
+  });
 }
 
 export async function updateSubscriptionPlan(planId: string, data: SubscriptionPlanInput) {
@@ -836,7 +917,7 @@ export async function updateSubscriptionPlan(planId: string, data: SubscriptionP
       .returning();
 
     if (updatedPlans.length === 0) {
-      throw new Error("Cette formule n'existe plus.");
+      return { success: false, error: "Cette formule n'existe plus." };
     }
 
     await tx.insert(platformAuditLogs).values({
@@ -852,10 +933,10 @@ export async function updateSubscriptionPlan(planId: string, data: SubscriptionP
   });
 
   revalidatePath("/superadmin/plans");
-  return {
+  return safeJSON({
     ...result,
     createdAt: result.createdAt.toISOString()
-  };
+  });
 }
 
 export async function deleteSubscriptionPlan(planId: string) {
@@ -871,7 +952,7 @@ export async function deleteSubscriptionPlan(planId: string) {
     .where(eq(subscriptions.planId, planId))
     .limit(1);
   if (existingSubscription) {
-    throw new Error("Cette formule est utilisée par un abonnement. Désactivez-la depuis Modifier pour conserver l'historique.");
+    return safeJSON({ success: false, error: "Cette formule est utilisée par un abonnement. Désactivez-la depuis Modifier pour conserver l'historique." });
   }
 
   await db.transaction(async (tx) => {
@@ -880,7 +961,7 @@ export async function deleteSubscriptionPlan(planId: string) {
       .returning({ id: subscriptionPlans.id });
 
     if (deletedPlans.length === 0) {
-      throw new Error("Cette formule n'existe plus.");
+      return { success: false, error: "Cette formule n'existe plus." };
     }
 
     await tx.insert(platformAuditLogs).values({
@@ -902,7 +983,7 @@ export async function getPayments(filter?: {
   await requirePlatformAdmin();
   const allowedStatuses = ["PENDING", "CONFIRMED", "REFUSED", "CANCELLED", "REFUNDED"];
   if (filter?.status !== undefined && !allowedStatuses.includes(filter.status)) {
-    throw new Error("Filtre de paiement invalide.");
+    return safeJSON({ error: "Filtre de paiement invalide." });
   }
 
   const payments = await db.query.subscriptionPayments.findMany({
@@ -911,16 +992,27 @@ export async function getPayments(filter?: {
       : undefined,
     with: {
       company: true,
+      subscription: {
+        with: {
+          plan: true
+        }
+      }
     },
     orderBy: [desc(subscriptionPayments.paymentDate)],
   });
 
-  return payments.map(p => ({
+  return safeJSON(payments.map(p => ({
     ...p,
     paymentDate: p.paymentDate.toISOString(),
     verifiedAt: p.verifiedAt?.toISOString() || null,
-    company: p.company ? { ...p.company, createdAt: p.company.createdAt.toISOString() } : null
-  }));
+    company: p.company ? { ...p.company, createdAt: p.company.createdAt.toISOString() } : null,
+    subscription: p.subscription ? {
+      ...p.subscription,
+      startDate: p.subscription.startDate.toISOString(),
+      endDate: p.subscription.endDate.toISOString(),
+      createdAt: p.subscription.createdAt.toISOString(),
+    } : null
+  })));
 }
 
 export async function confirmPayment(paymentId: string, _adminId: string, notes?: string) {
@@ -933,7 +1025,7 @@ export async function confirmPayment(paymentId: string, _adminId: string, notes?
           eq(subscriptionPayments.status, "PENDING"),
         ),
       });
-      if (!payment) throw new Error("Paiement en attente introuvable.");
+      if (!payment) return { success: false, error: "Paiement en attente introuvable." };
 
       const [updatedPayment] = await tx.update(subscriptionPayments)
         .set({
@@ -947,7 +1039,7 @@ export async function confirmPayment(paymentId: string, _adminId: string, notes?
           eq(subscriptionPayments.status, "PENDING"),
         ))
         .returning({ id: subscriptionPayments.id });
-      if (!updatedPayment) throw new Error("Le paiement a déjà été traité.");
+      if (!updatedPayment) return { success: false, error: "Le paiement a déjà été traité." };
 
       if (payment.subscriptionId) {
         const now = new Date();
@@ -964,7 +1056,7 @@ export async function confirmPayment(paymentId: string, _adminId: string, notes?
           ))
           .limit(1);
         if (!subscription) {
-          throw new Error("L'abonnement lié au paiement n'est plus en attente.");
+          return { success: false, error: "L'abonnement lié au paiement n'est plus en attente." };
         }
         const [settings] = await tx.select({
           gracePeriodDays: platformSettings.gracePeriodDays,
@@ -974,13 +1066,13 @@ export async function confirmPayment(paymentId: string, _adminId: string, notes?
           .limit(1);
         const gracePeriodDays = settings?.gracePeriodDays ?? 3;
         if (!Number.isInteger(gracePeriodDays) || gracePeriodDays < 0) {
-          throw new Error("La période de grâce configurée est invalide.");
+          return { success: false, error: "La période de grâce configurée est invalide." };
         }
         if (
           subscription.endDate.getTime() +
             gracePeriodDays * 24 * 60 * 60 * 1000 <= now.getTime()
         ) {
-          throw new Error("Cet abonnement a expiré. Définissez une nouvelle date d'expiration avant de confirmer le paiement.");
+          return { success: false, error: "Cet abonnement a expiré. Définissez une nouvelle date d'expiration avant de confirmer le paiement." };
         }
 
         const [updatedSubscription] = await tx.update(subscriptions)
@@ -992,13 +1084,13 @@ export async function confirmPayment(paymentId: string, _adminId: string, notes?
           ))
           .returning({ id: subscriptions.id });
         if (!updatedSubscription) {
-          throw new Error("L'abonnement lié au paiement ne correspond pas à l'entreprise.");
+          return { success: false, error: "L'abonnement lié au paiement ne correspond pas à l'entreprise." };
         }
 
         const [company] = await tx.select({ status: companies.status })
           .from(companies)
           .where(eq(companies.id, payment.companyId));
-        if (!company) throw new Error("Entreprise associée au paiement introuvable.");
+        if (!company) return { success: false, error: "Entreprise associée au paiement introuvable." };
 
         if (company.status !== "SUSPENDED" && company.status !== "ARCHIVED") {
           await tx.update(companies)
@@ -1011,7 +1103,7 @@ export async function confirmPayment(paymentId: string, _adminId: string, notes?
     });
   } catch (error) {
     console.error("Error confirming payment:", error);
-    throw error;
+    return safeJSON({ success: false, error: error.message || "Erreur lors de la confirmation du paiement" });
   }
 }
 
@@ -1030,11 +1122,11 @@ export async function rejectPayment(paymentId: string, _adminId: string, notes: 
         eq(subscriptionPayments.status, "PENDING"),
       ))
       .returning({ id: subscriptionPayments.id });
-    if (!updatedPayment) throw new Error("Paiement en attente introuvable.");
+    if (!updatedPayment) return safeJSON({ success: false, error: "Paiement en attente introuvable." });
     return { success: true };
   } catch (error) {
     console.error("Error rejecting payment:", error);
-    throw error;
+    return safeJSON({ success: false, error: error.message || "Erreur lors du rejet du paiement" });
   }
 }
 
@@ -1058,17 +1150,17 @@ export async function manageCompanySubscription(data: {
     const admin = await requirePlatformAdmin();
 
     if (!data || typeof data !== "object") {
-      throw new Error("Les informations d'abonnement sont invalides.");
+      return safeJSON({ success: false, error: "Les informations d'abonnement sont invalides." });
     }
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.companyId)) {
-      throw new Error("Identifiant d'entreprise invalide.");
+      return safeJSON({ success: false, error: "Identifiant d'entreprise invalide." });
     }
     validateSubscriptionPlanId(data.planId);
     if (![1, 5, 12].includes(data.billingIntervalMonths)) {
-      throw new Error("La fréquence de facturation sélectionnée est invalide.");
+      return safeJSON({ success: false, error: "La fréquence de facturation sélectionnée est invalide." });
     }
     if (typeof data.expiresOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(data.expiresOn)) {
-      throw new Error("La date d'expiration est invalide.");
+      return safeJSON({ success: false, error: "La date d'expiration est invalide." });
     }
 
     const endDate = new Date(`${data.expiresOn}T23:59:59.999Z`);
@@ -1076,7 +1168,7 @@ export async function manageCompanySubscription(data: {
       Number.isNaN(endDate.getTime()) ||
       endDate.toISOString().slice(0, 10) !== data.expiresOn
     ) {
-      throw new Error("La date d'expiration est invalide.");
+      return safeJSON({ success: false, error: "La date d'expiration est invalide." });
     }
 
     const result = await db.transaction(async (tx) => {
@@ -1088,9 +1180,9 @@ export async function manageCompanySubscription(data: {
         .where(eq(companies.id, data.companyId))
         .for("update")
         .limit(1);
-      if (!company) throw new Error("Entreprise introuvable.");
+      if (!company) return { success: false, error: "Entreprise introuvable." };
       if (company.status === "SUSPENDED" || company.status === "ARCHIVED") {
-        throw new Error("Réactivez l'entreprise avant de gérer son abonnement.");
+        return { success: false, error: "Réactivez l'entreprise avant de gérer son abonnement." };
       }
 
       const [plan] = await tx.select({
@@ -1104,7 +1196,7 @@ export async function manageCompanySubscription(data: {
           eq(subscriptionPlans.status, "ACTIVE"),
         ))
         .limit(1);
-      if (!plan) throw new Error("Cette formule n'est plus disponible.");
+      if (!plan) return { success: false, error: "Cette formule n'est plus disponible." };
 
       const [stationCount] = await tx.select({ value: count() })
         .from(stations)
@@ -1113,7 +1205,7 @@ export async function manageCompanySubscription(data: {
         .from(users)
         .where(eq(users.companyId, company.id));
       if (stationCount.value > plan.maxStations || userCount.value > plan.maxUsers) {
-        throw new Error("Cette formule ne couvre pas le nombre actuel de stations ou d'utilisateurs de l'entreprise.");
+        return { success: false, error: "Cette formule ne couvre pas le nombre actuel de stations ou d'utilisateurs de l'entreprise." };
       }
 
       const previousSubscriptions = await tx.select({
@@ -1155,7 +1247,7 @@ export async function manageCompanySubscription(data: {
       }).returning({ id: subscriptions.id });
 
       const newSub = insertedSubscriptions[0];
-      if (!newSub) throw new Error("Échec de la création de l'abonnement en base de données.");
+      if (!newSub) return { success: false, error: "Échec de la création de l'abonnement en base de données." };
 
       await tx.update(companies)
         .set({ status: isPast ? "EXPIRED" : "ACTIVE" })
@@ -1181,10 +1273,10 @@ export async function manageCompanySubscription(data: {
     revalidatePath(`/superadmin/companies/${data.companyId}`);
     revalidatePath("/superadmin/payments");
 
-    return result;
+    return safeJSON(result);
   } catch (error: any) {
     console.error("Erreur manageCompanySubscription:", error);
-    return { success: false, error: error.message || "Une erreur imprévue est survenue." };
+    return safeJSON({ success: false, error: error.message || "Une erreur imprévue est survenue." });
   }
 }
 
@@ -1316,19 +1408,19 @@ export async function getSupportTickets() {
     orderBy: [desc(supportTickets.createdAt)],
   });
 
-  return tickets.map(t => ({
+  return safeJSON(tickets.map(t => ({
     ...t,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
     company: t.company ? { ...t.company, createdAt: t.company.createdAt.toISOString() } : null,
     user: t.user ? { ...t.user, createdAt: t.user.createdAt.toISOString() } : null
-  }));
+  })));
 }
 
 export async function updateTicketStatus(ticketId: string, status: any) {
   const admin = await requirePlatformAdmin();
   if (!["NEW", "IN_PROGRESS", "WAITING_RESPONSE", "RESOLVED", "CLOSED"].includes(status)) {
-    throw new Error("Statut de ticket invalide.");
+    return safeJSON({ success: false, error: "Statut de ticket invalide." });
   }
 
   const result = await db.transaction(async (tx) => {
@@ -1349,11 +1441,11 @@ export async function updateTicketStatus(ticketId: string, status: any) {
   });
 
   revalidatePath("/superadmin/support");
-  return result.map(t => ({
+  return safeJSON(result.map(t => ({
     ...t,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
-  }));
+  })));
 }
 
 export async function getInvoices() {
@@ -1370,7 +1462,7 @@ export async function getInvoices() {
     orderBy: [desc(invoices.issueDate)],
   });
 
-  return data.map(inv => ({
+  return safeJSON(data.map(inv => ({
     ...inv,
     issueDate: inv.issueDate.toISOString(),
     dueDate: inv.dueDate?.toISOString() || null,
@@ -1381,7 +1473,7 @@ export async function getInvoices() {
       endDate: inv.subscription.endDate.toISOString(),
       createdAt: inv.subscription.createdAt.toISOString(),
     } : null
-  }));
+  })));
 }
 
 export async function getAuditLogs() {
@@ -1400,7 +1492,7 @@ export async function getAuditLogs() {
     limit: 100,
   });
 
-  return [
+  const logs = [
     ...auditLogs.map((log) => ({
       ...log,
       createdAt: log.createdAt.toISOString(),
@@ -1419,6 +1511,8 @@ export async function getAuditLogs() {
   ]
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 100);
+
+  return safeJSON(logs);
 }
 
 export async function getAllPlatformUsers() {
@@ -1432,41 +1526,57 @@ export async function getAllPlatformUsers() {
       },
       orderBy: [desc(users.createdAt)]
     });
-    return allUsers.map(u => ({
+    return safeJSON(allUsers.map(u => ({
       ...u,
       createdAt: u.createdAt.toISOString(),
       company: u.company ? { ...u.company, createdAt: u.company.createdAt.toISOString() } : null,
       station: u.station ? { ...u.station, createdAt: u.station.createdAt.toISOString() } : null
-    }));
+    })));
   } catch (error) {
     console.error("Error fetching all platform users:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
 export async function getStationsList() {
-  await requirePlatformAdmin();
-  const data = await db.query.stations.findMany({
-    with: {
-      company: true,
-    },
-    orderBy: [desc(stations.createdAt)],
-  });
+  try {
+    await requirePlatformAdmin();
+    const data = await db
+      .select({
+        station: stations,
+        company: companies,
+      })
+      .from(stations)
+      .leftJoin(companies, eq(stations.companyId, companies.id))
+      .orderBy(desc(stations.createdAt));
 
-  const results = await Promise.all(data.map(async (station) => {
-    const [pumpsCount] = await db.select({ value: count() }).from(pumps).where(eq(pumps.stationId, station.id));
-    const [usersCount] = await db.select({ value: count() }).from(users).where(eq(users.stationId, station.id));
+    const results = await Promise.all(data.map(async (row) => {
+      const station = row.station;
+      const company = row.company;
 
-    return {
-      ...station,
-      createdAt: station.createdAt.toISOString(),
-      company: station.company ? { ...station.company, createdAt: station.company.createdAt.toISOString() } : null,
-      pumpsCount: pumpsCount.value,
-      usersCount: usersCount.value,
-    };
-  }));
+      const [pumpsCount] = await db.select({ value: count() }).from(pumps).where(eq(pumps.stationId, station.id));
+      const [usersCount] = await db.select({ value: count() }).from(users).where(eq(users.stationId, station.id));
 
-  return results;
+      return {
+        ...station,
+        createdAt: station.createdAt.toISOString(),
+        company: company ? {
+          ...company,
+          createdAt: company.createdAt.toISOString()
+        } : null,
+        pumpsCount: pumpsCount.value,
+        usersCount: usersCount.value,
+      };
+    }));
+
+    return safeJSON({ success: true, data: results });
+  } catch (error: any) {
+    console.error("Error fetching stations list:", error);
+    return safeJSON({
+      success: false,
+      error: error.message || "Erreur lors de la récupération des stations"
+    });
+  }
 }
 
 export async function logPlatformAction(data: {
@@ -1483,8 +1593,69 @@ export async function logPlatformAction(data: {
     userId: admin.id,
   }).returning();
 
-  return {
+  return safeJSON({
     ...log,
     createdAt: log.createdAt.toISOString()
-  };
+  });
+}
+
+export async function broadcastNotification(data: {
+  title: string;
+  content: string;
+  targetType: "ALL" | "COMPANIES" | "ROLES";
+  targetIds?: string[];
+  channels: ("PUSH" | "EMAIL")[];
+  type: "info" | "alert" | "system";
+}) {
+  const admin = await requirePlatformAdmin();
+
+  try {
+    const result = await db.insert(notifications).values({
+      title: data.title,
+      content: data.content,
+      targetType: data.targetType,
+      targetIds: data.targetIds ? JSON.stringify(data.targetIds) : null,
+      channels: JSON.stringify(data.channels),
+      type: data.type,
+      senderId: admin.id,
+      status: "SENT",
+    }).returning();
+
+    // Log the action
+    await db.insert(platformAuditLogs).values({
+      userId: admin.id,
+      action: "NOTIFICATION_BROADCASTED",
+      entityType: "NOTIFICATION",
+      entityId: result[0].id,
+      newValue: JSON.stringify(data),
+    });
+
+    revalidatePath("/superadmin/notifications");
+    return safeJSON({ success: true, notification: result[0] });
+  } catch (error: any) {
+    console.error("Broadcast notification error:", error);
+    return safeJSON({ success: false, error: error.message || "Erreur lors de l'envoi de la notification" });
+  }
+}
+
+export async function getNotificationHistory() {
+  try {
+    await requirePlatformAdmin();
+    const history = await db
+      .select()
+      .from(notifications)
+      .orderBy(desc(notifications.createdAt))
+      .limit(50);
+
+    return safeJSON(history.map(n => ({
+      ...n,
+      createdAt: n.createdAt.toISOString(),
+    })));
+  } catch (error: any) {
+    console.error("Error fetching notification history:", error);
+    return safeJSON({
+      success: false,
+      error: error.message || "Erreur lors de la récupération de l'historique"
+    });
+  }
 }

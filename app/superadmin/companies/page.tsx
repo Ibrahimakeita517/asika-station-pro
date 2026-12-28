@@ -47,10 +47,16 @@ export default function CompaniesPage() {
   async function loadCompanies() {
     try {
       setLoading(true);
-      const data = await getCompaniesList();
-      setCompanies(data);
+      const res = await getCompaniesList();
+      if (res.success) {
+        setCompanies(res.data || []);
+      } else {
+        console.error("Server error:", res.error);
+        setCompanies([]);
+      }
     } catch (error) {
       console.error("Failed to load companies", error);
+      setCompanies([]);
     } finally {
       setLoading(false);
     }
@@ -164,7 +170,7 @@ export default function CompaniesPage() {
           <input
             type="text"
             placeholder="Rechercher par nom, email, NIF..."
-            className="w-full pl-12 pr-4 py-3 text-sm font-medium border-2 border-neutral-50 bg-neutral-50 rounded-2xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all"
+            className="w-full pl-12 pr-4 py-3 text-sm font-medium border-2 border-neutral-50 bg-neutral-50 rounded-2xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all text-neutral-900"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
@@ -252,6 +258,9 @@ export default function CompaniesPage() {
                     <td className="px-8 py-6 text-center">
                       <span className={`px-3 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-widest border ${getStatusColor(company.status)}`}>
                         {company.status}
+                        {company.status !== company.dbStatus && (
+                          <span className="ml-1 text-[8px] opacity-70">({company.dbStatus})</span>
+                        )}
                       </span>
                     </td>
                     <td className="px-8 py-6 text-right" onClick={(e) => e.stopPropagation()}>
@@ -337,7 +346,7 @@ export default function CompaniesPage() {
                   value={subscriptionPlanId}
                   onChange={(event) => setSubscriptionPlanId(event.target.value)}
                   required
-                  className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
                 >
                   {subscriptionPlans.map((plan) => (
                     <option key={plan.id} value={plan.id}>
@@ -358,7 +367,7 @@ export default function CompaniesPage() {
                     value={subscriptionExpiresOn}
                     onChange={(event) => setSubscriptionExpiresOn(event.target.value)}
                     required
-                    className="w-full rounded-xl border border-neutral-200 px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                    className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
                   />
                 </div>
                 <div>
@@ -369,7 +378,7 @@ export default function CompaniesPage() {
                     id="company-subscription-interval"
                     value={billingIntervalMonths}
                     onChange={(event) => setBillingIntervalMonths(event.target.value)}
-                    className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                    className="w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
                   >
                     <option value="1">1 mois</option>
                     <option value="5">5 mois</option>

@@ -5,6 +5,7 @@ import { pumps, tanks, nozzles, stations } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireTenantStation } from "@/lib/tenant-security";
+import { safeJSON } from "@/lib/utils";
 
 async function requireManagerStation(stationId: string) {
   await requireTenantStation(
@@ -20,7 +21,7 @@ export async function createPump(formData: FormData) {
   const nozzleTypes = formData.getAll("nozzleTypes") as string[];
 
   if (!name || !stationId) {
-    return { success: false, error: "Le nom de la pompe est requis" };
+    return safeJSON({ success: false, error: "Le nom de la pompe est requis" });
   }
   await requireManagerStation(stationId);
 
@@ -45,10 +46,10 @@ export async function createPump(formData: FormData) {
     });
 
     revalidatePath("/gerant/equipments");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Error creating pump:", error);
-    return { success: false, error: "Erreur lors de la création de la pompe" };
+    return safeJSON({ success: false, error: "Erreur lors de la création de la pompe" });
   }
 }
 
@@ -61,7 +62,7 @@ export async function createTank(formData: FormData) {
   const alertThreshold = formData.get("alertThreshold") as string;
 
   if (!name || !stationId || !fuelType || !capacity) {
-    return { success: false, error: "Tous les champs obligatoires doivent être remplis" };
+    return safeJSON({ success: false, error: "Tous les champs obligatoires doivent être remplis" });
   }
   await requireManagerStation(stationId);
 
@@ -77,9 +78,9 @@ export async function createTank(formData: FormData) {
     });
 
     revalidatePath("/gerant/equipments");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Error creating tank:", error);
-    return { success: false, error: "Erreur lors de la création de la cuve" };
+    return safeJSON({ success: false, error: "Erreur lors de la création de la cuve" });
   }
 }

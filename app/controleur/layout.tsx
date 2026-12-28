@@ -46,6 +46,7 @@ export default async function ControllerLayout({
     stationId: user.stationId,
     company: { name: company.name },
     station: station ? { name: station.name } : null,
+    isGracePeriod: user.isGracePeriod,
   };
   const currencyConfig = await getCompanyCurrencyConfig(user.companyId);
 

@@ -21,6 +21,8 @@ export const auth = createNeonAuth({
 
 export type SessionUser = Omit<typeof users.$inferSelect, "password"> & {
   subscriptionExpired?: boolean;
+  subscriptionReason?: "EXPIRED" | "SUSPENDED" | null;
+  isGracePeriod?: boolean;
 };
 
 export async function getSessionUser(options: { checkSubscription?: boolean } = { checkSubscription: true }): Promise<SessionUser | null> {
@@ -47,17 +49,21 @@ export async function getSessionUser(options: { checkSubscription?: boolean } = 
   const resultUser: SessionUser = {
     ...userWithoutPassword,
     subscriptionExpired: false,
+    subscriptionReason: null,
+    isGracePeriod: false,
     createdAt: user.createdAt instanceof Date ? user.createdAt.toISOString() : (user.createdAt as any)
   };
 
   if (user.role !== "ADMIN" && user.role !== "SUPERADMIN" && options.checkSubscription) {
     if (!user.companyId) return null;
 
-    const { isValid } = await getCompanySubscriptionStatus(user.companyId);
+    const { isValid, reason, isGracePeriod } = await getCompanySubscriptionStatus(user.companyId);
 
     if (!isValid) {
       resultUser.subscriptionExpired = true;
+      resultUser.subscriptionReason = reason;
     }
+    resultUser.isGracePeriod = isGracePeriod;
 
     if (user.stationId) {
       const [station] = await db.select({ companyId: stations.companyId })

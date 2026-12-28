@@ -5,6 +5,7 @@ import { companies, stations, subscriptions } from "@/db/schema";
 import { and, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getTenantUser } from "@/lib/tenant-security";
+import { safeJSON } from "@/lib/utils";
 
 const controllerStationPlanNames = ["STANDARD", "PREMIUM"];
 
@@ -15,7 +16,7 @@ type CreateControllerStationResult =
 export async function getControllerStationsSummary() {
   const controller = await getTenantUser(["CONTROLEUR"]);
   if (!controller) {
-    return { success: false as const, error: "Accès réservé au contrôleur de l'entreprise." };
+    return safeJSON({ success: false as const, error: "Accès réservé au contrôleur de l'entreprise." });
   }
 
   const [currentSubscription, companyStations] = await Promise.all([
@@ -35,7 +36,7 @@ export async function getControllerStationsSummary() {
     }),
   ]);
 
-  return {
+  return safeJSON({
     success: true as const,
     plan: currentSubscription?.plan
       ? {
@@ -44,19 +45,19 @@ export async function getControllerStationsSummary() {
         }
       : null,
     stations: companyStations,
-  };
+  });
 }
 
 export async function createControllerStation(input: { name: string; location: string }): Promise<CreateControllerStationResult> {
   const controller = await getTenantUser(["CONTROLEUR"]);
   if (!controller) {
-    return { success: false, error: "Accès réservé au contrôleur de l'entreprise." };
+    return safeJSON({ success: false, error: "Accès réservé au contrôleur de l'entreprise." });
   }
 
   const name = String(input?.name || "").trim();
   const location = String(input?.location || "").trim();
   if (!name) {
-    return { success: false, error: "Le nom de la station est obligatoire." };
+    return safeJSON({ success: false, error: "Le nom de la station est obligatoire." });
   }
 
   try {
@@ -108,9 +109,9 @@ export async function createControllerStation(input: { name: string; location: s
       revalidatePath("/pdg/stations");
     }
 
-    return result;
+    return safeJSON(result);
   } catch (error) {
     console.error("Error creating controller station:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Erreur lors de la création de la station." };
+    return safeJSON({ success: false, error: error instanceof Error ? error.message : "Erreur lors de la création de la station." });
   }
 }

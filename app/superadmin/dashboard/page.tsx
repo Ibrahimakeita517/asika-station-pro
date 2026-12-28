@@ -14,6 +14,7 @@ import {
   RefreshCw
 } from "lucide-react";
 import { getPlatformHealth, getSuperAdminStats } from "@/app/actions/superadmin";
+import ExportPlatformPDF from "@/components/superadmin/ExportPlatformPDF";
 
 export default function SuperAdminDashboard() {
   const [stats, setStats] = useState<any>(null);
@@ -97,9 +98,12 @@ export default function SuperAdminDashboard() {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-black text-neutral-900 tracking-tight">Tableau de Bord SaaS</h1>
-        <p className="text-neutral-500 font-medium">Vue d'ensemble de la plateforme STATION PRO</p>
+      <div className="flex justify-between items-end">
+        <div>
+          <h1 className="text-3xl font-black text-neutral-900 tracking-tight">Tableau de Bord SaaS</h1>
+          <p className="text-neutral-500 font-medium">Vue d'ensemble de la plateforme STATION PRO</p>
+        </div>
+        <ExportPlatformPDF stats={stats} />
       </div>
 
       {error && (

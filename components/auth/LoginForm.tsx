@@ -11,13 +11,17 @@ export default function LoginForm() {
   const [state, formAction, isPending] = useActionState(loginAction, null);
 
   useEffect(() => {
+    console.log("LoginForm state changed:", state);
     if (state?.expired) {
       const name = state.companyName || "";
+      const reason = state.reason || "EXPIRED";
+      console.log(`Subscription ${reason}, redirecting to /expired for:`, name);
       localStorage.setItem("expired_company_name", name);
-      router.push(`/expired?company=${encodeURIComponent(name)}`);
+      router.push(`/expired?company=${encodeURIComponent(name)}&reason=${reason}`);
       return;
     }
     if (state?.success && state?.redirectTo) {
+      console.log("Login successful, redirecting to:", state.redirectTo);
       router.push(state.redirectTo);
       router.refresh();
     }
@@ -52,7 +56,7 @@ export default function LoginForm() {
                   maxLength={6}
                   required
                   autoFocus
-                  className="w-full bg-transparent border-b border-white/10 py-4 text-center outline-none focus:border-brand-orange text-white text-3xl tracking-[0.5em] font-black placeholder:text-white/5 transition-all"
+                  className="w-full bg-transparent border-b border-white/10 py-4 text-center outline-none focus:border-brand-orange !text-white text-3xl tracking-[0.5em] font-black placeholder:text-white/5 transition-all"
                   placeholder="000000"
                 />
                 <div className="absolute bottom-0 left-0 w-0 h-px bg-brand-orange group-focus-within:w-full transition-all duration-700" />
@@ -84,7 +88,7 @@ export default function LoginForm() {
                   autoComplete="username"
                   spellCheck="false"
                   suppressHydrationWarning
-                  className="w-full bg-transparent border-b border-white/10 py-4 pl-10 pr-4 outline-none focus:border-brand-orange text-white text-lg placeholder:text-white/5 transition-all"
+                  className="w-full bg-transparent border-b border-white/10 py-4 pl-10 pr-4 outline-none focus:border-brand-orange !text-white text-lg placeholder:text-white/5 transition-all"
                   placeholder="Email ou Téléphone"
                 />
                 {/* Ligne d'animation sous le champ */}
@@ -109,7 +113,7 @@ export default function LoginForm() {
                   type={showPassword ? "text" : "password"}
                   required
                   autoComplete="current-password"
-                  className="w-full bg-transparent border-b border-white/10 py-4 pl-10 pr-12 outline-none focus:border-brand-orange text-white text-lg placeholder:text-white/5 transition-all"
+                  className="w-full bg-transparent border-b border-white/10 py-4 pl-10 pr-12 outline-none focus:border-brand-orange !text-white text-lg placeholder:text-white/5 transition-all"
                   placeholder="••••••••"
                 />
                 <button

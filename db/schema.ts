@@ -391,6 +391,19 @@ export const platformSecurityEvents = pgTable("platform_security_events", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+export const notifications = pgTable("notifications", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  title: text("title").notNull(),
+  content: text("content").notNull(),
+  targetType: text("target_type").notNull(), // "ALL", "COMPANIES", "ROLES"
+  targetIds: text("target_ids"), // JSON array of company IDs or roles
+  channels: text("channels"), // JSON array ["PUSH", "EMAIL"]
+  status: text("status").default("SENT").notNull(),
+  type: text("type").default("info").notNull(), // "info", "alert", "system"
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  senderId: text("sender_id").references(() => users.id),
+});
+
 export const pushSubscriptions = pgTable("push_subscriptions", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: text("user_id").notNull().references(() => users.id),

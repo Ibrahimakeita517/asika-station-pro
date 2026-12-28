@@ -10,9 +10,10 @@ import { cn } from "@/lib/utils";
 interface HeaderProps {
   onMenuClick: () => void;
   performanceTrend?: { trend: string; isUp: boolean };
+  isGracePeriod?: boolean;
 }
 
-export default function HeaderPdg({ onMenuClick, performanceTrend }: HeaderProps) {
+export default function HeaderPdg({ onMenuClick, performanceTrend, isGracePeriod }: HeaderProps) {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
 
   const handleLogout = async () => {
@@ -24,7 +25,13 @@ export default function HeaderPdg({ onMenuClick, performanceTrend }: HeaderProps
   const dateString = now.toLocaleDateString('fr-FR', options);
 
   return (
-    <header className="h-16 bg-white border-b border-brand-gray flex items-center justify-between px-4 md:px-6 flex-shrink-0 z-20">
+    <header className="flex flex-col shrink-0 z-20">
+      {isGracePeriod && (
+        <div className="bg-brand-orange text-white text-[10px] font-bold py-1 px-4 text-center uppercase tracking-wider animate-pulse">
+          Période de grâce active - Pensez à renouveler l'abonnement
+        </div>
+      )}
+      <div className="h-16 bg-white border-b border-brand-gray flex items-center justify-between px-4 md:px-6 flex-shrink-0">
       <div className="flex items-center gap-4">
         <button
           onClick={onMenuClick}

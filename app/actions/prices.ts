@@ -8,6 +8,7 @@ import { requireTenantStation, requireTenantUser } from "@/lib/tenant-security";
 import { sendPushNotification } from "@/lib/push/notifications";
 import { convertToXof, getCompanyCurrencyConfig } from "@/lib/company-currency";
 import { formatCompanyCurrency } from "@/lib/currency-shared";
+import { safeJSON } from "@/lib/utils";
 
 /**
  * Le Gérant propose un nouveau prix
@@ -19,7 +20,7 @@ export async function requestPriceChange(fuelType: "ESSENCE" | "GASOIL" | "AUTRE
     "Seul un gérant peut demander un changement de prix.",
   );
   if (!Number.isFinite(newPrice) || newPrice <= 0) {
-    throw new Error("Le prix ou l'entreprise est invalide.");
+    return safeJSON({ success: false, error: "Le prix ou l'entreprise est invalide." });
   }
   const currencyConfig = await getCompanyCurrencyConfig(companyId);
   const newPriceXof = convertToXof(newPrice, currencyConfig.currency, currencyConfig.rates);
@@ -59,7 +60,7 @@ export async function requestPriceChange(fuelType: "ESSENCE" | "GASOIL" | "AUTRE
     });
   } catch (error: any) {
     console.error("DÉTAIL ERREUR requestPriceChange:", error);
-    throw new Error(error.message || "Erreur lors de la création de la demande");
+    return safeJSON({ success: false, error: error.message || "Erreur lors de la création de la demande" });
   }
 
   // Notification (on entoure par un try/catch pour ne pas bloquer l'action principale)
@@ -83,7 +84,7 @@ export async function requestPriceChange(fuelType: "ESSENCE" | "GASOIL" | "AUTRE
   }
 
   revalidatePath("/gerant/prices");
-  return { success: true };
+  return safeJSON({ success: true });
 }
 
 /**
@@ -105,7 +106,7 @@ export async function approvePriceChange(priceId: string) {
     ))
     .limit(1);
   if (!authorizedPrice) {
-    throw new Error("Cette demande de prix n'appartient pas à votre entreprise ou n'est plus en attente.");
+    return safeJSON({ success: false, error: "Cette demande de prix n'appartient pas à votre entreprise ou n'est plus en attente." });
   }
 
   await db.update(fuelPrices)
@@ -122,5 +123,5 @@ export async function approvePriceChange(priceId: string) {
 
   revalidatePath("/gerant/prices");
   revalidatePath("/controleur/approvals");
-  return { success: true };
+  return safeJSON({ success: true });
 }

@@ -8,7 +8,8 @@ import { hashPassword, verifyPassword } from "@/lib/password";
 import { revalidatePath } from "next/cache";
 import { generateSecret, generateURI, verify } from "otplib";
 import QRCode from "qrcode";
-import { encrypt } from "@/lib/encryption";
+import { encrypt, decrypt } from "@/lib/encryption";
+import { safeJSON } from "@/lib/utils";
 
 export const changePasswordAction = async (formData: FormData) => {
   try {
@@ -19,15 +20,15 @@ export const changePasswordAction = async (formData: FormData) => {
     const confirmPassword = formData.get("confirmPassword") as string;
 
     if (!currentPassword || !newPassword || !confirmPassword) {
-      return { error: "Tous les champs sont obligatoires." };
+      return safeJSON({ error: "Tous les champs sont obligatoires." });
     }
 
     if (newPassword !== confirmPassword) {
-      return { error: "Les nouveaux mots de passe ne correspondent pas." };
+      return safeJSON({ error: "Les nouveaux mots de passe ne correspondent pas." });
     }
 
     if (newPassword.length < 8) {
-      return { error: "Le nouveau mot de passe doit faire au moins 8 caractères." };
+      return safeJSON({ error: "Le nouveau mot de passe doit faire au moins 8 caractères." });
     }
 
     const dbUser = await db.query.users.findFirst({
@@ -35,12 +36,12 @@ export const changePasswordAction = async (formData: FormData) => {
     });
 
     if (!dbUser || !dbUser.password) {
-      return { error: "Utilisateur non trouvé ou compte sans mot de passe." };
+      return safeJSON({ error: "Utilisateur non trouvé ou compte sans mot de passe." });
     }
 
     const isValid = verifyPassword(currentPassword, dbUser.password);
     if (!isValid) {
-      return { error: "Le mot de passe actuel est incorrect." };
+      return safeJSON({ error: "Le mot de passe actuel est incorrect." });
     }
 
     const hashed = hashPassword(newPassword);
@@ -53,9 +54,9 @@ export const changePasswordAction = async (formData: FormData) => {
       .where(eq(users.id, user.id));
 
     revalidatePath("/pdg/profile");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error: any) {
-    return { error: error.message || "Une erreur est survenue." };
+    return safeJSON({ error: error.message || "Une erreur est survenue." });
   }
 };
 
@@ -67,9 +68,9 @@ export const generate2FASecretAction = async () => {
       where: eq(users.id, user.id),
     });
 
-    if (!dbUser) return { error: "Utilisateur non trouvé." };
-    if (dbUser.twoFactorEnabled) return { error: "La 2FA est déjà activée." };
+    if (!dbUser) return safeJSON({ error: "Utilisateur non trouvé." });
 
+    // Rotation is allowed even if already enabled
     const secret = generateSecret();
     const otpauth = generateURI({
       secret,
@@ -78,11 +79,9 @@ export const generate2FASecretAction = async () => {
     });
     const qrCodeUrl = await QRCode.toDataURL(otpauth);
 
-    // On stocke le secret temporairement (ou on le renvoie juste au client pour validation)
-    // Pour simplifier ici, on va le renvoyer pour que le client le soumette lors de la vérification
-    return { secret, qrCodeUrl };
+    return safeJSON({ secret, qrCodeUrl });
   } catch (error: any) {
-    return { error: error.message || "Erreur lors de la génération du secret 2FA." };
+    return safeJSON({ error: error.message || "Erreur lors de la génération du secret 2FA." });
   }
 };
 
@@ -92,10 +91,10 @@ export const verifyAndEnable2FAAction = async (formData: FormData) => {
     const code = formData.get("code") as string;
     const secret = formData.get("secret") as string;
 
-    if (!code || !secret) return { error: "Code et secret requis." };
+    if (!code || !secret) return safeJSON({ error: "Code et secret requis." });
 
     const isValid = await verify({ token: code, secret });
-    if (!isValid) return { error: "Code de vérification incorrect." };
+    if (!isValid) return safeJSON({ error: "Code de vérification incorrect." });
 
     await db.update(users)
       .set({
@@ -105,9 +104,9 @@ export const verifyAndEnable2FAAction = async (formData: FormData) => {
       .where(eq(users.id, user.id));
 
     revalidatePath("/pdg/profile");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error: any) {
-    return { error: error.message || "Erreur lors de l'activation de la 2FA." };
+    return safeJSON({ error: error.message || "Erreur lors de l'activation de la 2FA." });
   }
 };
 
@@ -123,13 +122,54 @@ export const disable2FAAction = async () => {
       .where(eq(users.id, user.id));
 
     revalidatePath("/pdg/profile");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error: any) {
-    return { error: error.message || "Erreur lors de la désactivation de la 2FA." };
+    return safeJSON({ error: error.message || "Erreur lors de la désactivation de la 2FA." });
+  }
+};
+
+export const rotate2FASecretAction = async (formData: FormData) => {
+  try {
+    const user = await requireTenantUser(["PDG", "GERANT", "CONTROLEUR", "ADMIN", "SUPERADMIN"]);
+    const code = formData.get("code") as string;
+    const newSecret = formData.get("newSecret") as string;
+    const currentCode = formData.get("currentCode") as string;
+
+    if (!code || !newSecret) return safeJSON({ error: "Nouveau code et nouveau secret requis." });
+
+    const dbUser = await db.query.users.findFirst({
+      where: eq(users.id, user.id),
+    });
+
+    if (!dbUser || !dbUser.twoFactorEnabled || !dbUser.twoFactorSecret) {
+      return safeJSON({ error: "La 2FA n'est pas activée pour ce compte." });
+    }
+
+    // Optionnel : Vérifier le code actuel pour plus de sécurité avant rotation
+    if (currentCode) {
+      const currentSecret = decrypt(dbUser.twoFactorSecret);
+      const isCurrentValid = await verify({ token: currentCode, secret: currentSecret });
+      if (!isCurrentValid) return safeJSON({ error: "Code 2FA actuel incorrect." });
+    }
+
+    // Vérifier le nouveau code avec le nouveau secret
+    const isNewValid = await verify({ token: code, secret: newSecret });
+    if (!isNewValid) return safeJSON({ error: "Nouveau code de vérification incorrect." });
+
+    await db.update(users)
+      .set({
+        twoFactorSecret: encrypt(newSecret),
+      })
+      .where(eq(users.id, user.id));
+
+    revalidatePath("/pdg/profile");
+    return safeJSON({ success: true });
+  } catch (error: any) {
+    return safeJSON({ error: error.message || "Erreur lors de la rotation de la 2FA." });
   }
 };
 
 export const toggle2FAAction = async () => {
   // Cette fonction est conservée pour la compatibilité initiale mais on utilisera les nouvelles actions plus granulaires
-  return { error: "Utilisez les actions spécifiques pour la 2FA." };
+  return safeJSON({ error: "Utilisez les actions spécifiques pour la 2FA." });
 };

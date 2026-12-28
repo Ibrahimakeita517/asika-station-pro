@@ -24,6 +24,7 @@ import { desc, asc, eq, and, sql, lt, ne, gte, lte, inArray } from "drizzle-orm"
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getTenantUser, requireTenantUser } from "@/lib/tenant-security";
+import { safeJSON } from "@/lib/utils";
 
 async function requireCompanyContext() {
   return requireTenantUser(
@@ -53,7 +54,7 @@ async function getCompanyShiftIds(companyId: string) {
 export async function getControllerDashboardStats(stationId?: string) {
   try {
     const user = await getTenantUser(["CONTROLEUR", "ADMIN", "PDG"]);
-    if (!user) return null;
+    if (!user) return safeJSON(null);
     const companyId = user.companyId;
 
     const today = new Date();
@@ -113,7 +114,7 @@ export async function getControllerDashboardStats(stationId?: string) {
       where: eq(stations.companyId, companyId)
     });
 
-    return {
+    return safeJSON({
       stats: {
         anomalies: {
           total: Number(statsAnomalies[0]?.total || 0),
@@ -138,10 +139,10 @@ export async function getControllerDashboardStats(stationId?: string) {
         station: a.station ? { ...a.station, createdAt: a.station.createdAt.toISOString() } : null
       })),
       stations: allStations.map(s => ({ ...s, createdAt: s.createdAt.toISOString() }))
-    };
+    });
   } catch (error) {
     console.error("Dashboard Stats Error:", error);
-    return null;
+    return safeJSON(null);
   }
 }
 
@@ -161,7 +162,7 @@ export async function getIndexAuditData(stationId?: string) {
       ))
       .orderBy(desc(meterReadings.createdAt))
       .limit(100);
-    if (readingIds.length === 0) return [];
+    if (readingIds.length === 0) return safeJSON([]);
 
     const readings = await db.query.meterReadings.findMany({
       where: inArray(meterReadings.id, readingIds.map((reading) => reading.id)),
@@ -182,7 +183,7 @@ export async function getIndexAuditData(stationId?: string) {
       limit: 100,
     });
 
-    return readings.map(r => ({
+    return safeJSON(readings.map(r => ({
       ...r,
       createdAt: r.createdAt.toISOString(),
       shift: {
@@ -192,10 +193,10 @@ export async function getIndexAuditData(stationId?: string) {
         pompiste: r.shift.pompiste ? { ...r.shift.pompiste, createdAt: r.shift.pompiste.createdAt.toISOString() } : null,
         station: r.shift.station ? { ...r.shift.station, createdAt: r.shift.station.createdAt.toISOString() } : null,
       }
-    }));
+    })));
   } catch (error) {
     console.error("Erreur audit index:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -213,7 +214,7 @@ export async function checkIndexContinuity(nozzleId: string) {
       eq(stations.companyId, user.companyId),
     ))
     .limit(1);
-  if (!authorizedNozzle) return null;
+  if (!authorizedNozzle) return safeJSON(null);
 
   // Récupère les deux derniers relevés pour ce pistolet
   const lastReadings = await db.select()
@@ -222,23 +223,23 @@ export async function checkIndexContinuity(nozzleId: string) {
     .orderBy(desc(meterReadings.createdAt))
     .limit(2);
 
-  if (lastReadings.length < 2) return null;
+  if (lastReadings.length < 2) return safeJSON(null);
 
   const current = lastReadings[0];
   const previous = lastReadings[1];
 
   // Si l'index de départ du service actuel ne correspond pas à l'index de fin du service précédent
   if (current.startIndex !== previous.endIndex) {
-    return {
+    return safeJSON({
       type: "INDEX_GAP",
       expected: previous.endIndex,
       actual: current.startIndex,
       gap: Number(current.startIndex) - Number(previous.endIndex),
       readingId: current.id
-    };
+    });
   }
 
-  return null;
+  return safeJSON(null);
 }
 
 /**
@@ -265,7 +266,7 @@ export async function createAnomaly(data: {
       ))
       .limit(1);
     if (!authorizedStation) {
-      return { success: false, error: "La station n'appartient pas à votre entreprise." };
+      return safeJSON({ success: false, error: "La station n'appartient pas à votre entreprise." });
     }
     if (data.relatedUserId) {
       const [relatedUser] = await db.select({ id: users.id })
@@ -276,7 +277,7 @@ export async function createAnomaly(data: {
         ))
         .limit(1);
       if (!relatedUser) {
-        return { success: false, error: "L'utilisateur associé n'appartient pas à votre entreprise." };
+        return safeJSON({ success: false, error: "L'utilisateur associé n'appartient pas à votre entreprise." });
       }
     }
 
@@ -294,10 +295,10 @@ export async function createAnomaly(data: {
     };
 
     revalidatePath("/controleur/anomalies");
-    return { success: true, anomaly: newAnomaly };
+    return safeJSON({ success: true, anomaly: newAnomaly });
   } catch (error) {
     console.error("Erreur création anomalie:", error);
-    return { success: false, error: "Erreur lors de la création de l'anomalie" };
+    return safeJSON({ success: false, error: "Erreur lors de la création de l'anomalie" });
   }
 }
 
@@ -308,7 +309,7 @@ export async function getCashAuditData() {
   const user = await requireCompanyContext();
   try {
     const shiftIds = await getCompanyShiftIds(user.companyId);
-    if (shiftIds.length === 0) return [];
+    if (shiftIds.length === 0) return safeJSON([]);
     const data = await db.query.cashReceipts.findMany({
       where: inArray(cashReceipts.shiftId, shiftIds),
       with: {
@@ -323,7 +324,7 @@ export async function getCashAuditData() {
       orderBy: [desc(cashReceipts.receivedAt)],
       limit: 50
     });
-    return data.map(d => ({
+    return safeJSON(data.map(d => ({
       ...d,
       receivedAt: d.receivedAt.toISOString(),
       shift: {
@@ -334,10 +335,10 @@ export async function getCashAuditData() {
         station: d.shift.station ? { ...d.shift.station, createdAt: d.shift.station.createdAt.toISOString() } : null,
       },
       manager: d.manager ? { ...d.manager, createdAt: d.manager.createdAt.toISOString() } : null,
-    }));
+    })));
   } catch (error) {
     console.error("Erreur audit cash:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -348,7 +349,7 @@ export async function getDeliveryAuditData() {
   const user = await requireCompanyContext();
   try {
     const stationIds = await getCompanyStationIds(user.companyId);
-    if (stationIds.length === 0) return [];
+    if (stationIds.length === 0) return safeJSON([]);
     const data = await db.query.deliveries.findMany({
       where: inArray(deliveries.stationId, stationIds),
       with: {
@@ -360,16 +361,16 @@ export async function getDeliveryAuditData() {
       orderBy: [desc(deliveries.receivedAt)],
       limit: 50
     });
-    return data.map(d => ({
+    return safeJSON(data.map(d => ({
       ...d,
       receivedAt: d.receivedAt.toISOString(),
       station: d.station ? { ...d.station, createdAt: d.station.createdAt.toISOString() } : null,
       receivedBy: d.receivedBy ? { ...d.receivedBy, createdAt: d.receivedBy.createdAt.toISOString() } : null,
       tank: d.tank ? { ...d.tank, lastInventoryDate: d.tank.lastInventoryDate?.toISOString() || null } : null,
-    }));
+    })));
   } catch (error) {
     console.error("Erreur audit deliveries:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -380,7 +381,7 @@ export async function getStockAuditData() {
   const user = await requireCompanyContext();
   try {
     const stationIds = await getCompanyStationIds(user.companyId);
-    if (stationIds.length === 0) return [];
+    if (stationIds.length === 0) return safeJSON([]);
     const data = await db.query.tanks.findMany({
       where: inArray(tanks.stationId, stationIds),
       with: {
@@ -388,14 +389,14 @@ export async function getStockAuditData() {
       },
       orderBy: [asc(tanks.name)]
     });
-    return data.map(d => ({
+    return safeJSON(data.map(d => ({
       ...d,
       lastInventoryDate: d.lastInventoryDate?.toISOString() || null,
       station: d.station ? { ...d.station, createdAt: d.station.createdAt.toISOString() } : null,
-    }));
+    })));
   } catch (error) {
     console.error("Erreur audit stocks:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -418,16 +419,16 @@ export async function getTankAuditHistory(stationId?: string) {
       orderBy: [desc(approvalRequests.createdAt)],
       limit: 20
     });
-    return history.map(h => ({
+    return safeJSON(history.map(h => ({
       ...h,
       createdAt: h.createdAt.toISOString(),
       decidedAt: h.decidedAt?.toISOString() || null,
       station: h.station ? { ...h.station, createdAt: h.station.createdAt.toISOString() } : null,
       requester: h.requester ? { ...h.requester, createdAt: h.requester.createdAt.toISOString() } : null,
-    }));
+    })));
   } catch (error) {
     console.error("Erreur historique stock:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -443,13 +444,13 @@ export async function recordTankInventory(formData: FormData) {
     typeof measuredValue !== "string" ||
     !measuredValue.trim()
   ) {
-    return { success: false, error: "Sélectionnez une cuve et indiquez le volume relevé." };
+    return safeJSON({ success: false, error: "Sélectionnez une cuve et indiquez le volume relevé." });
   }
 
   const parsedStock = Number(measuredValue);
   const measuredStock = Number.isFinite(parsedStock) ? Number(parsedStock.toFixed(2)) : Number.NaN;
   if (!Number.isFinite(measuredStock) || measuredStock < 0) {
-    return { success: false, error: "Le volume relevé doit être un nombre positif ou nul." };
+    return safeJSON({ success: false, error: "Le volume relevé doit être un nombre positif ou nul." });
   }
 
   const reason = typeof reasonValue === "string" ? reasonValue.trim().slice(0, 1000) : "";
@@ -509,10 +510,10 @@ export async function recordTankInventory(formData: FormData) {
       revalidatePath("/gerant/tanks");
       revalidatePath("/pdg/stocks");
     }
-    return result;
+    return safeJSON(result);
   } catch (error) {
     console.error("Erreur enregistrement inventaire:", error);
-    return { success: false, error: "Échec de l'enregistrement de l'inventaire." };
+    return safeJSON({ success: false, error: "Échec de l'enregistrement de l'inventaire." });
   }
 }
 
@@ -568,7 +569,7 @@ export async function getExpenseAuditData() {
       limit: 50
     });
 
-    return {
+    return safeJSON({
       expenses: data.map(e => ({
         ...e,
         date: e.date.toISOString(),
@@ -583,10 +584,14 @@ export async function getExpenseAuditData() {
           : 0,
         toReview: monthlyTotals.toReview,
       },
-    };
+    });
   } catch (error) {
     console.error("Erreur audit expenses:", error);
-    throw error;
+    return safeJSON({
+      expenses: [],
+      summary: { monthlyTotal: 0, majorCategory: null, receiptPercentage: 0, toReview: 0 },
+      error: "Erreur lors de la récupération des données d'audit des dépenses"
+    });
   }
 }
 
@@ -644,7 +649,7 @@ export async function startAuditMission(missionId: string) {
     with: { station: true },
   });
   if (!mission || mission.station.companyId !== user.companyId) {
-    throw new Error("Mission introuvable pour votre entreprise.");
+    return safeJSON({ success: false, error: "Mission introuvable pour votre entreprise." });
   }
   if (mission.status === "COMPLETED") {
     redirect(`/controleur/missions/${missionId}`);
@@ -675,7 +680,7 @@ export async function analyzeExpense(expenseId: string) {
       with: { station: true }
     });
 
-    if (!expense || expense.station.companyId !== user.companyId) return null;
+    if (!expense || expense.station.companyId !== user.companyId) return safeJSON(null);
 
     const amount = Number(expense.amount);
     const anomalies_found = [];
@@ -709,13 +714,13 @@ export async function analyzeExpense(expenseId: string) {
         relatedObjectId: expense.id,
         detectedById: "SYSTEM", // Id idéalement constant pour le système
       });
-      return true;
+      return safeJSON(true);
     }
 
-    return false;
+    return safeJSON(false);
   } catch (error) {
     console.error("Erreur analyse dépense:", error);
-    return false;
+    return safeJSON(false);
   }
 }
 
@@ -741,7 +746,7 @@ export async function generateAuditReport(data: {
       ))
       .limit(1);
     if (!authorizedStation) {
-      return { success: false, error: "La station n'appartient pas à votre entreprise." };
+      return safeJSON({ success: false, error: "La station n'appartient pas à votre entreprise." });
     }
 
     const [reportRaw] = await db.insert(auditReports).values({
@@ -766,10 +771,10 @@ export async function generateAuditReport(data: {
     };
 
     revalidatePath("/controleur/reports");
-    return { success: true, report };
+    return safeJSON({ success: true, report });
   } catch (error) {
     console.error("Erreur génération rapport:", error);
-    return { success: false, error: "Échec de la génération du rapport" };
+    return safeJSON({ success: false, error: "Échec de la génération du rapport" });
   }
 }
 
@@ -783,15 +788,15 @@ export async function getAuditReportById(reportId: string) {
     with: { station: true },
   });
 
-  if (!report) return null;
+  if (!report) return safeJSON(null);
 
-  return {
+  return safeJSON({
     ...report,
     periodStart: report.periodStart.toISOString(),
     periodEnd: report.periodEnd.toISOString(),
     createdAt: report.createdAt.toISOString(),
     station: report.station ? { ...report.station, createdAt: report.station.createdAt.toISOString() } : null,
-  };
+  });
 }
 
 export async function createAuditReport(formData: FormData) {
@@ -852,15 +857,15 @@ export async function updateMissionChecklist(missionId: string, formData: FormDa
     with: { station: true },
   });
   if (!mission || mission.station.companyId !== user.companyId) {
-    throw new Error("Mission introuvable pour votre entreprise.");
+    return safeJSON({ success: false, error: "Mission introuvable pour votre entreprise." });
   }
   if (mission.status === "COMPLETED") {
-    throw new Error("Cette mission est déjà terminée.");
+    return safeJSON({ success: false, error: "Cette mission est déjà terminée." });
   }
 
   const intent = formData.get("intent");
   if (intent !== "save" && intent !== "complete") {
-    throw new Error("Action de mission invalide.");
+    return safeJSON({ success: false, error: "Action de mission invalide." });
   }
 
   const checkedItems = formData.getAll("checkedItems")
@@ -917,10 +922,10 @@ export async function runGlobalExpenseAudit() {
 
     revalidatePath("/controleur/expenses");
     revalidatePath("/controleur/anomalies");
-    return { success: true, count: anomalyCount };
+    return safeJSON({ success: true, count: anomalyCount });
   } catch (error) {
     console.error("Erreur audit global:", error);
-    return { success: false };
+    return safeJSON({ success: false });
   }
 }
 
@@ -937,16 +942,16 @@ export async function getMissionById(id: string) {
       }
     });
 
-    if (!mission || mission.station.companyId !== user.companyId) return null;
+    if (!mission || mission.station.companyId !== user.companyId) return safeJSON(null);
 
-    return {
+    return safeJSON({
       ...mission,
       scheduledAt: mission.scheduledAt.toISOString(),
       completedAt: mission.completedAt?.toISOString() || null,
       station: { ...mission.station, createdAt: mission.station.createdAt.toISOString() }
-    };
+    });
   } catch (error) {
-    return null;
+    return safeJSON(null);
   }
 }
 
@@ -970,15 +975,15 @@ export async function updateAnomalyStatus(anomalyId: string, status: any, note?:
       ))
       .returning({ id: anomalies.id });
     if (updated.length === 0) {
-      return { success: false, error: "Anomalie introuvable pour votre entreprise." };
+      return safeJSON({ success: false, error: "Anomalie introuvable pour votre entreprise." });
     }
 
     revalidatePath("/controleur/anomalies");
     revalidatePath("/controleur/dashboard");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Erreur mise à jour anomalie:", error);
-    return { success: false, error: "Erreur lors de la mise à jour" };
+    return safeJSON({ success: false, error: "Erreur lors de la mise à jour" });
   }
 }
 
@@ -1000,7 +1005,7 @@ export async function sendExplanationRequest(data: {
       typeof data.question !== "string" ||
       !data.question.trim()
     ) {
-      return { success: false, error: "Utilisateur non autorisé." };
+      return safeJSON({ success: false, error: "Utilisateur non autorisé." });
     }
 
     await db.transaction(async (tx) => {
@@ -1023,7 +1028,7 @@ export async function sendExplanationRequest(data: {
         ))
         .limit(1);
       if (!anomaly || !recipient) {
-        throw new Error("Anomalie ou destinataire introuvable pour votre entreprise.");
+        return { success: false, error: "Anomalie ou destinataire introuvable pour votre entreprise." };
       }
 
       // 1. Créer la demande
@@ -1046,10 +1051,10 @@ export async function sendExplanationRequest(data: {
 
     revalidatePath("/controleur/anomalies");
     revalidatePath("/controleur/explanations");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Erreur demande explication:", error);
-    return { success: false, error: "Erreur lors de l'envoi de la demande" };
+    return safeJSON({ success: false, error: "Erreur lors de l'envoi de la demande" });
   }
 }
 
@@ -1062,7 +1067,7 @@ export async function getExplanationRequests() {
     const companyAnomalies = await db.select({ id: anomalies.id })
       .from(anomalies)
       .where(eq(anomalies.companyId, user.companyId));
-    if (companyAnomalies.length === 0) return [];
+    if (companyAnomalies.length === 0) return safeJSON([]);
 
     const rawResults = await db.query.explanationRequests.findMany({
       where: inArray(
@@ -1080,7 +1085,7 @@ export async function getExplanationRequests() {
       orderBy: [desc(explanationRequests.createdAt)]
     });
 
-    return rawResults.map(req => ({
+    return safeJSON(rawResults.map(req => ({
       ...req,
       createdAt: req.createdAt.toISOString(),
       deadline: req.deadline?.toISOString() || null,
@@ -1094,10 +1099,10 @@ export async function getExplanationRequests() {
         ...res,
         createdAt: res.createdAt.toISOString()
       }))
-    }));
+    })));
   } catch (error) {
     console.error("Erreur récupération demandes:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -1140,7 +1145,7 @@ export async function getAnomalyById(id: string) {
       }
     });
 
-    if (!anomaly || anomaly.station.companyId !== user.companyId) return null;
+    if (!anomaly || anomaly.station.companyId !== user.companyId) return safeJSON(null);
 
     // Serialisation
     const serializedAnomaly = {
@@ -1184,7 +1189,7 @@ export async function getAnomalyById(id: string) {
         eq(users.companyId, user.companyId),
         inArray(users.id, [...linkedUserIds]),
       ));
-    if (linkedUsers.length !== linkedUserIds.size) return null;
+    if (linkedUsers.length !== linkedUserIds.size) return safeJSON(null);
 
     if (
       user.role === "GERANT" &&
@@ -1192,12 +1197,12 @@ export async function getAnomalyById(id: string) {
         linkedUser.stationId !== user.stationId &&
         !["CONTROLEUR", "PDG", "ADMIN"].includes(linkedUser.role)
       )
-    ) return null;
+    ) return safeJSON(null);
 
-    return serializedAnomaly;
+    return safeJSON(serializedAnomaly);
   } catch (error) {
     console.error("Erreur récupération détail anomalie:", error);
-    return null;
+    return safeJSON(null);
   }
 }
 
@@ -1219,7 +1224,7 @@ export async function submitExplanationResponse(data: {
       typeof data.response !== "string" ||
       !data.response.trim()
     ) {
-      return { success: false, error: "Utilisateur non autorisé." };
+      return safeJSON({ success: false, error: "Utilisateur non autorisé." });
     }
 
     await db.transaction(async (tx) => {
@@ -1234,7 +1239,7 @@ export async function submitExplanationResponse(data: {
         (["GERANT", "POMPISTE"].includes(user.role) &&
           (!user.stationId || request.anomaly.stationId !== user.stationId))
       ) {
-        throw new Error("Demande introuvable pour votre entreprise.");
+        return { success: false, error: "Demande introuvable pour votre entreprise." };
       }
 
       await tx.insert(explanationResponses).values({
@@ -1253,10 +1258,10 @@ export async function submitExplanationResponse(data: {
     });
 
     revalidatePath("/controleur/anomalies");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Erreur réponse explication:", error);
-    return { success: false, error: "Erreur lors de l'envoi de la réponse" };
+    return safeJSON({ success: false, error: "Erreur lors de l'envoi de la réponse" });
   }
 }
 
@@ -1280,16 +1285,16 @@ export async function getAnomalies(filters?: { stationId?: string; status?: stri
       orderBy: [desc(anomalies.detectedAt)]
     });
 
-    return results.map(a => ({
+    return safeJSON(results.map(a => ({
       ...a,
       detectedAt: a.detectedAt.toISOString(),
       resolvedAt: a.resolvedAt?.toISOString() || null,
       station: a.station ? { ...a.station, createdAt: a.station.createdAt.toISOString() } : null,
       detectedBy: a.detectedBy ? { ...a.detectedBy, createdAt: a.detectedBy.createdAt.toISOString() } : null,
-    }));
+    })));
   } catch (error) {
     console.error("Erreur récupération anomalies:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -1314,16 +1319,16 @@ export async function getPendingApprovalRequests(stationId?: string) {
       orderBy: [desc(approvalRequests.createdAt)]
     });
 
-    return results.map(r => ({
+    return safeJSON(results.map(r => ({
       ...r,
       createdAt: r.createdAt.toISOString(),
       decidedAt: r.decidedAt?.toISOString() || null,
       station: r.station ? { ...r.station, createdAt: r.station.createdAt.toISOString() } : null,
       requester: r.requester ? { ...r.requester, createdAt: r.requester.createdAt.toISOString() } : null,
-    }));
+    })));
   } catch (error) {
     console.error("Erreur récupération approbations:", error);
-    return [];
+    return safeJSON([]);
   }
 }
 
@@ -1343,7 +1348,7 @@ export async function decideApprovalRequest(id: string, status: "APPROVED" | "RE
         )
       });
 
-      if (!request) throw new Error("Demande non trouvée");
+      if (!request) return { success: false, error: "Demande non trouvée" };
       const [authorizedStation] = await tx.select({ id: stations.id })
         .from(stations)
         .where(and(
@@ -1351,7 +1356,7 @@ export async function decideApprovalRequest(id: string, status: "APPROVED" | "RE
           eq(stations.companyId, user.companyId),
         ))
         .limit(1);
-      if (!authorizedStation) throw new Error("La station de cette demande n'appartient pas à votre entreprise.");
+      if (!authorizedStation) return { success: false, error: "La station de cette demande n'appartient pas à votre entreprise." };
 
       // 2. Mettre à jour le statut de la demande
       await tx.update(approvalRequests)
@@ -1377,7 +1382,7 @@ export async function decideApprovalRequest(id: string, status: "APPROVED" | "RE
             eq(tanks.stationId, request.stationId),
           ))
           .returning({ id: tanks.id });
-        if (updatedTanks.length === 0) throw new Error("La cuve liée à la demande est introuvable.");
+        if (updatedTanks.length === 0) return { success: false, error: "La cuve liée à la demande est introuvable." };
       }
 
       // 4. Si c'est un FUEL_PRICE (Changement de tarif)
@@ -1393,16 +1398,16 @@ export async function decideApprovalRequest(id: string, status: "APPROVED" | "RE
             eq(fuelPrices.stationId, request.stationId),
           ))
           .returning({ id: fuelPrices.id });
-        if (updatedPrices.length === 0) throw new Error("Le prix lié à la demande est introuvable.");
+        if (updatedPrices.length === 0) return { success: false, error: "Le prix lié à la demande est introuvable." };
       }
 
       return { success: true };
     });
 
     revalidatePath("/controleur/approvals");
-    return result;
+    return safeJSON(result);
   } catch (error: any) {
     console.error("Erreur décision approbation:", error);
-    return { success: false, error: error.message || "Erreur lors de la décision" };
+    return safeJSON({ success: false, error: error.message || "Erreur lors de la décision" });
   }
 }

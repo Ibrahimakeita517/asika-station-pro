@@ -5,6 +5,7 @@ import { incidents, pumps, nozzles } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireTenantStation } from "@/lib/tenant-security";
+import { safeJSON } from "@/lib/utils";
 
 export async function reportIncident(data: {
   reporterId: string;
@@ -21,14 +22,14 @@ export async function reportIncident(data: {
       "Vous n'êtes pas autorisé à signaler cet incident.",
     );
     if (data.reporterId !== user.id) {
-      return { success: false, error: "Vous n'êtes pas autorisé à signaler cet incident." };
+      return safeJSON({ success: false, error: "Vous n'êtes pas autorisé à signaler cet incident." });
     }
     if (data.pumpId) {
       const [pump] = await db.select({ id: pumps.id })
         .from(pumps)
         .where(and(eq(pumps.id, data.pumpId), eq(pumps.stationId, stationId)))
         .limit(1);
-      if (!pump) return { success: false, error: "La pompe n'appartient pas à cette station." };
+      if (!pump) return safeJSON({ success: false, error: "La pompe n'appartient pas à cette station." });
     }
     if (data.nozzleId) {
       const [nozzle] = await db.select({ id: nozzles.id })
@@ -36,7 +37,7 @@ export async function reportIncident(data: {
         .innerJoin(pumps, eq(nozzles.pumpId, pumps.id))
         .where(and(eq(nozzles.id, data.nozzleId), eq(pumps.stationId, stationId)))
         .limit(1);
-      if (!nozzle) return { success: false, error: "Le pistolet n'appartient pas à cette station." };
+      if (!nozzle) return safeJSON({ success: false, error: "Le pistolet n'appartient pas à cette station." });
     }
 
     await db.insert(incidents).values({
@@ -50,10 +51,10 @@ export async function reportIncident(data: {
     });
 
     revalidatePath("/incidents");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Erreur signalement incident:", error);
-    return { success: false, error: "Impossible d'envoyer le signalement." };
+    return safeJSON({ success: false, error: "Impossible d'envoyer le signalement." });
   }
 }
 
@@ -73,8 +74,8 @@ export async function getStationIncidents(stationId: string) {
     orderBy: (incidents, { desc }) => [desc(incidents.createdAt)],
   });
 
-  return data.map(i => ({
+  return safeJSON(data.map(i => ({
     ...i,
     createdAt: i.createdAt.toISOString()
-  }));
+  })));
 }

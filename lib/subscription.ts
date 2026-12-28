@@ -46,8 +46,23 @@ export async function getCompanySubscriptionStatus(companyId: string) {
     new Date(),
   );
 
+  let reason: "EXPIRED" | "SUSPENDED" | null = null;
+  let isGracePeriod = false;
+
+  if (!isValid) {
+    reason = company.status === "SUSPENDED" ? "SUSPENDED" : "EXPIRED";
+  } else if (company.status === "ACTIVE" && activeSubscriptions.length > 0) {
+    // Si c'est valide mais que la date de fin la plus lointaine est dépassée, on est en période de grâce
+    const maxEndDate = Math.max(...activeSubscriptions.map(s => s.endDate.getTime()));
+    if (new Date().getTime() > maxEndDate) {
+      isGracePeriod = true;
+    }
+  }
+
   return {
     isValid,
     company,
+    reason,
+    isGracePeriod,
   };
 }

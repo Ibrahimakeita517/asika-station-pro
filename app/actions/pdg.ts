@@ -26,6 +26,7 @@ import {
   getCompanyCurrencyConfig,
 } from "@/lib/company-currency";
 import { formatCompanyCurrency } from "@/lib/currency-shared";
+import { safeJSON } from "@/lib/utils";
 
 const DEFAULT_EXPENSE_APPROVAL_THRESHOLD = "500000";
 const DEFAULT_CASH_GAP_ALERT_THRESHOLD = "25000";
@@ -42,42 +43,50 @@ async function getCompanyStationIds(companyId: string) {
 }
 
 export async function getPdgCompanySettings() {
-  const companyId = await requirePdgCompanyId();
-  const [[company], [settings]] = await Promise.all([
-    db.select({
-      name: companies.name,
-      nif: companies.nif,
-      address: companies.address,
-    })
-      .from(companies)
-      .where(eq(companies.id, companyId))
-      .limit(1),
-    db.select({
-      expenseApprovalThreshold: companySettings.expenseApprovalThreshold,
-      cashGapAlertThreshold: companySettings.cashGapAlertThreshold,
-    })
-      .from(companySettings)
-      .where(eq(companySettings.companyId, companyId))
-      .limit(1),
-  ]);
-  if (!company) throw new Error("Entreprise introuvable.");
+  try {
+    const companyId = await requirePdgCompanyId();
+    const [[company], [settings]] = await Promise.all([
+      db.select({
+        name: companies.name,
+        nif: companies.nif,
+        address: companies.address,
+      })
+        .from(companies)
+        .where(eq(companies.id, companyId))
+        .limit(1),
+      db.select({
+        expenseApprovalThreshold: companySettings.expenseApprovalThreshold,
+        cashGapAlertThreshold: companySettings.cashGapAlertThreshold,
+      })
+        .from(companySettings)
+        .where(eq(companySettings.companyId, companyId))
+        .limit(1),
+    ]);
+    if (!company) return safeJSON({ success: false, error: "Entreprise introuvable." });
 
-  const currencyConfig = await getCompanyCurrencyConfig(companyId);
+    const currencyConfig = await getCompanyCurrencyConfig(companyId);
 
-  return {
-    ...company,
-    currency: "FCFA",
-    expenseApprovalThreshold: String(Number(convertFromXof(
-      Number(settings?.expenseApprovalThreshold || DEFAULT_EXPENSE_APPROVAL_THRESHOLD),
-      "FCFA",
-      currencyConfig.rates,
-    ).toFixed(2))),
-    cashGapAlertThreshold: String(Number(convertFromXof(
-      Number(settings?.cashGapAlertThreshold || DEFAULT_CASH_GAP_ALERT_THRESHOLD),
-      "FCFA",
-      currencyConfig.rates,
-    ).toFixed(2))),
-  };
+    return safeJSON({
+      success: true,
+      data: {
+        ...company,
+        currency: "FCFA",
+        expenseApprovalThreshold: String(Number(convertFromXof(
+          Number(settings?.expenseApprovalThreshold || DEFAULT_EXPENSE_APPROVAL_THRESHOLD),
+          "FCFA",
+          currencyConfig.rates,
+        ).toFixed(2))),
+        cashGapAlertThreshold: String(Number(convertFromXof(
+          Number(settings?.cashGapAlertThreshold || DEFAULT_CASH_GAP_ALERT_THRESHOLD),
+          "FCFA",
+          currencyConfig.rates,
+        ).toFixed(2))),
+      }
+    });
+  } catch (error) {
+    console.error("Error fetching PDG company settings:", error);
+    return safeJSON({ success: false, error: "Impossible de charger les paramètres de l'entreprise." });
+  }
 }
 
 export async function updatePdgCompanySettings(input: {
@@ -88,33 +97,33 @@ export async function updatePdgCompanySettings(input: {
   expenseApprovalThreshold: string;
   cashGapAlertThreshold: string;
 }) {
-  const companyId = await requirePdgCompanyId();
-  if (!input || typeof input !== "object") {
-    return { success: false as const, error: "Les paramètres reçus sont invalides." };
-  }
-
-  const name = typeof input.name === "string" ? input.name.trim() : "";
-  const nif = typeof input.nif === "string" ? input.nif.trim() : "";
-  const address = typeof input.address === "string" ? input.address.trim() : "";
-  const currency = typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
-  const expenseThreshold = typeof input.expenseApprovalThreshold === "string"
-    ? input.expenseApprovalThreshold.trim()
-    : "";
-  const cashGapThreshold = typeof input.cashGapAlertThreshold === "string"
-    ? input.cashGapAlertThreshold.trim()
-    : "";
-
-  if (!name || name.length > 120 || nif.length > 80 || address.length > 300) {
-    return { success: false as const, error: "Vérifiez le nom, le NIF et l'adresse de l'entreprise." };
-  }
-  if (currency !== "FCFA") {
-    return { success: false as const, error: "La devise choisie n'est pas prise en charge." };
-  }
-  if (!/^\d{1,15}(?:\.\d{1,2})?$/.test(expenseThreshold) || !/^\d{1,15}(?:\.\d{1,2})?$/.test(cashGapThreshold)) {
-    return { success: false as const, error: "Les seuils doivent être des montants positifs ou nuls avec deux décimales au maximum." };
-  }
-
   try {
+    const companyId = await requirePdgCompanyId();
+    if (!input || typeof input !== "object") {
+      return safeJSON({ success: false as const, error: "Les paramètres reçus sont invalides." });
+    }
+
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    const nif = typeof input.nif === "string" ? input.nif.trim() : "";
+    const address = typeof input.address === "string" ? input.address.trim() : "";
+    const currency = typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
+    const expenseThreshold = typeof input.expenseApprovalThreshold === "string"
+      ? input.expenseApprovalThreshold.trim()
+      : "";
+    const cashGapThreshold = typeof input.cashGapAlertThreshold === "string"
+      ? input.cashGapAlertThreshold.trim()
+      : "";
+
+    if (!name || name.length > 120 || nif.length > 80 || address.length > 300) {
+      return safeJSON({ success: false as const, error: "Vérifiez le nom, le NIF et l'adresse de l'entreprise." });
+    }
+    if (currency !== "FCFA") {
+      return safeJSON({ success: false as const, error: "La devise choisie n'est pas prise en charge." });
+    }
+    if (!/^\d{1,15}(?:\.\d{1,2})?$/.test(expenseThreshold) || !/^\d{1,15}(?:\.\d{1,2})?$/.test(cashGapThreshold)) {
+      return safeJSON({ success: false as const, error: "Les seuils doivent être des montants positifs ou nuls avec deux décimales au maximum." });
+    }
+
     const currencyConfig = await getCompanyCurrencyConfig(companyId);
     const expenseThresholdXof = convertToXof(Number(expenseThreshold), "FCFA", currencyConfig.rates);
     const cashGapThresholdXof = convertToXof(Number(cashGapThreshold), "FCFA", currencyConfig.rates);
@@ -125,7 +134,7 @@ export async function updatePdgCompanySettings(input: {
         .where(eq(companies.id, companyId))
         .for("update")
         .limit(1);
-      if (!company) throw new Error("Entreprise introuvable.");
+      if (!company) return { success: false, error: "Entreprise introuvable." };
 
       await tx.update(companies)
         .set({
@@ -155,9 +164,9 @@ export async function updatePdgCompanySettings(input: {
     revalidatePath("/pdg/settings");
     revalidatePath("/pdg/approvals");
     revalidatePath("/pdg/dashboard");
-    return {
+    return safeJSON({
       success: true as const,
-      settings: {
+      data: {
         name,
         nif,
         address,
@@ -165,17 +174,16 @@ export async function updatePdgCompanySettings(input: {
         expenseApprovalThreshold: expenseThreshold,
         cashGapAlertThreshold: cashGapThreshold,
       },
-    };
+    });
   } catch (error) {
     console.error("Error updating PDG company settings:", error);
-    return { success: false as const, error: "Impossible d'enregistrer les paramètres de l'entreprise." };
+    return safeJSON({ success: false as const, error: "Impossible d'enregistrer les paramètres de l'entreprise." });
   }
 }
 
 export async function updateStation(stationId: string, data: { name: string; location: string }) {
-  const companyId = await requirePdgCompanyId();
-
   try {
+    const companyId = await requirePdgCompanyId();
     const [updated] = await db.update(stations)
       .set({
         name: data.name.trim(),
@@ -188,21 +196,21 @@ export async function updateStation(stationId: string, data: { name: string; loc
       .returning();
 
     if (!updated) {
-      return { success: false, error: "Station introuvable ou accès refusé." };
+      return safeJSON({ success: false, error: "Station introuvable ou accès refusé." });
     }
 
     revalidatePath("/pdg/stations");
     revalidatePath(`/pdg/stations/${stationId}`);
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Error updating station:", error);
-    return { success: false, error: "Erreur lors de la mise à jour de la station." };
+    return safeJSON({ success: false, error: "Erreur lors de la mise à jour de la station." });
   }
 }
 
 export async function getPdgDashboardStats() {
-  const companyId = await requirePdgCompanyId();
   try {
+    const companyId = await requirePdgCompanyId();
     // 1. Chiffre d'Affaires Global (depuis les relevés d'index) - CA Théorique
     const salesRes = await db.select({
       totalAmount: sql<string>`sum(${meterReadings.amount})`,
@@ -242,18 +250,27 @@ export async function getPdgDashboardStats() {
     const stationCount = Number(stationsRes[0]?.count || 0);
 
     // 5. Dernières approbations en attente
-    const pendingApprovals = await db.query.approvalRequests.findMany({
-      where: and(
+    const pendingApprovalsRaw = await db
+      .select({
+        approval: approvalRequests,
+        station: stations,
+        requester: users,
+      })
+      .from(approvalRequests)
+      .leftJoin(stations, eq(approvalRequests.stationId, stations.id))
+      .leftJoin(users, eq(approvalRequests.requesterId, users.id))
+      .where(and(
         eq(approvalRequests.companyId, companyId),
         eq(approvalRequests.status, "PENDING"),
-      ),
-      with: {
-        station: true,
-        requester: true
-      },
-      orderBy: [desc(approvalRequests.createdAt)],
-      limit: 5
-    });
+      ))
+      .orderBy(desc(approvalRequests.createdAt))
+      .limit(5);
+
+    const pendingApprovals = pendingApprovalsRaw.map(row => ({
+      ...row.approval,
+      station: row.station,
+      requester: row.requester
+    }));
 
     // 6. Quotas et Budgets (Objectifs mensuels)
     const currentMonth = new Date().getMonth() + 1;
@@ -271,30 +288,33 @@ export async function getPdgDashboardStats() {
       ))
       .groupBy(stationBudgets.category);
 
-    return {
-      stats: {
-        totalCA: totalTheoretical,
-        totalReceived: totalReceived,
-        totalPending: totalPending,
-        totalVolume: totalVolume,
-        totalGap: totalGap,
-        activeStations: stationCount,
-      },
-      pendingApprovals: pendingApprovals.map((app) => ({
-        ...app,
-        createdAt: app.createdAt.toISOString(),
-        decidedAt: app.decidedAt?.toISOString() || null,
-        station: app.station ? { ...app.station, createdAt: app.station.createdAt.toISOString() } : null,
-        requester: app.requester ? { ...app.requester, createdAt: app.requester.createdAt.toISOString() } : null,
-      })),
-      budgets: budgets.map(b => ({
-        category: b.category,
-        planned: parseFloat(b.totalPlanned)
-      }))
-    };
+    return safeJSON({
+      success: true,
+      data: {
+        stats: {
+          totalCA: totalTheoretical,
+          totalReceived: totalReceived,
+          totalPending: totalPending,
+          totalVolume: totalVolume,
+          totalGap: totalGap,
+          activeStations: stationCount,
+        },
+        pendingApprovals: pendingApprovals.map((app) => ({
+          ...app,
+          createdAt: app.createdAt.toISOString(),
+          decidedAt: app.decidedAt?.toISOString() || null,
+          station: app.station ? { ...app.station, createdAt: app.station.createdAt.toISOString() } : null,
+          requester: app.requester ? { ...app.requester, createdAt: app.requester.createdAt.toISOString() } : null,
+        })),
+        budgets: budgets.map(b => ({
+          category: b.category,
+          planned: parseFloat(b.totalPlanned)
+        }))
+      }
+    });
   } catch (error) {
     console.error("Error fetching PDG dashboard stats:", error);
-    throw new Error("Failed to fetch dashboard data");
+    return safeJSON({ success: false, error: "Impossible de charger les statistiques du tableau de bord" });
   }
 }
 
@@ -353,10 +373,11 @@ export async function getStationsPerformance() {
     .where(eq(stations.companyId, companyId))
     .groupBy(stations.id);
 
-    // Récupérer les gérants pour chaque station
-    const stationManagers = await db.query.users.findMany({
-      where: and(eq(users.companyId, companyId), eq(users.role, "GERANT"))
-    });
+    // Remplacement de db.query.users.findMany par db.select
+    const stationManagers = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.companyId, companyId), eq(users.role, "GERANT")));
 
     // Récupérer le niveau de stock moyen par station
     const tankStocks = await db.select({
@@ -368,7 +389,7 @@ export async function getStationsPerformance() {
     .where(eq(stations.companyId, companyId))
     .groupBy(tanks.stationId);
 
-    return theoreticalRes.map(t => {
+    const performance = theoreticalRes.map(t => {
       const r = receivedRes.find(res => res.id === t.id);
       const e = expensesRes.find(res => res.id === t.id);
       const c = cogsRes.find(res => res.id === t.id);
@@ -398,39 +419,51 @@ export async function getStationsPerformance() {
         status: "ACTIVE"
       };
     });
+
+    return safeJSON({ success: true, data: performance });
   } catch (error) {
     console.error("Error fetching stations performance:", error);
-    throw new Error("Failed to fetch stations data");
+    return safeJSON({ success: false, error: "Failed to fetch stations data" });
   }
 }
 
 export async function getPendingApprovals() {
-  const companyId = await requirePdgCompanyId();
-  const results = await db.query.approvalRequests.findMany({
-    where: and(
-      eq(approvalRequests.companyId, companyId),
-      eq(approvalRequests.status, "PENDING"),
-    ),
-    with: {
-      station: true,
-      requester: true,
-    },
-    orderBy: [desc(approvalRequests.createdAt)],
-  });
+  try {
+    const companyId = await requirePdgCompanyId();
+    const resultsRaw = await db
+      .select({
+        approval: approvalRequests,
+        station: stations,
+        requester: users,
+      })
+      .from(approvalRequests)
+      .leftJoin(stations, eq(approvalRequests.stationId, stations.id))
+      .leftJoin(users, eq(approvalRequests.requesterId, users.id))
+      .where(and(
+        eq(approvalRequests.companyId, companyId),
+        eq(approvalRequests.status, "PENDING"),
+      ))
+      .orderBy(desc(approvalRequests.createdAt));
 
-  return results.map((app) => ({
-    ...app,
-    createdAt: app.createdAt.toISOString(),
-    decidedAt: app.decidedAt?.toISOString() || null,
-    station: app.station ? { ...app.station, createdAt: app.station.createdAt.toISOString() } : null,
-    requester: app.requester ? { ...app.requester, createdAt: app.requester.createdAt.toISOString() } : null,
-  }));
+    const results = resultsRaw.map((row) => ({
+      ...row.approval,
+      createdAt: row.approval.createdAt.toISOString(),
+      decidedAt: row.approval.decidedAt?.toISOString() || null,
+      station: row.station ? { ...row.station, createdAt: row.station.createdAt.toISOString() } : null,
+      requester: row.requester ? { ...row.requester, createdAt: row.requester.createdAt.toISOString() } : null,
+    }));
+
+    return safeJSON({ success: true, data: results });
+  } catch (error) {
+    console.error("Error fetching pending approvals:", error);
+    return safeJSON({ success: false, error: "Impossible de charger les demandes d'approbation." });
+  }
 }
 
 export async function decideApproval(id: string, status: "APPROVED" | "REJECTED", note?: string) {
   const companyId = await requirePdgCompanyId();
   if (status !== "APPROVED" && status !== "REJECTED") {
-    return { success: false, error: "Décision invalide." };
+    return safeJSON({ success: false, error: "Décision invalide." });
   }
 
   try {
@@ -466,7 +499,7 @@ export async function decideApproval(id: string, status: "APPROVED" | "REJECTED"
           "AUTRE",
         ];
         if (!categories.includes(request.title) || !request.amount) {
-          throw new Error("Les informations de la dépense en attente sont invalides.");
+          return { success: false, error: "Les informations de la dépense en attente sont invalides." };
         }
 
         const [station] = await tx.select({ id: stations.id })
@@ -485,7 +518,7 @@ export async function decideApproval(id: string, status: "APPROVED" | "REJECTED"
           ))
           .limit(1);
         if (!station || !requester) {
-          throw new Error("La station ou le gérant de cette demande n'appartient plus à l'entreprise.");
+          return { success: false, error: "La station ou le gérant de cette demande n'appartient plus à l'entreprise." };
         }
 
         const [expense] = await tx.insert(expenses).values({
@@ -515,24 +548,25 @@ export async function decideApproval(id: string, status: "APPROVED" | "REJECTED"
     });
 
     if (!updated) {
-      return { success: false, error: "Demande introuvable pour votre entreprise." };
+      return safeJSON({ success: false, error: "Demande introuvable pour votre entreprise." });
     }
 
     revalidatePath("/pdg/approvals");
     revalidatePath("/pdg/expenses");
     revalidatePath("/controleur/expenses");
     revalidatePath("/gerant/expenses");
-    return { success: true };
+    return safeJSON({ success: true });
   } catch (error) {
     console.error("Error deciding approval:", error);
-    return { success: false, error: "Erreur lors de la décision" };
+    return safeJSON({ success: false, error: "Erreur lors de la décision" });
   }
 }
 
 export async function getGlobalStockStatus() {
-  const companyId = await requirePdgCompanyId();
-  const stationIds = await getCompanyStationIds(companyId);
   try {
+    const companyId = await requirePdgCompanyId();
+    const stationIds = await getCompanyStationIds(companyId);
+
     const stockRes = await db.select({
       fuelType: tanks.fuelType,
       totalStock: sql<string>`sum(current_stock)`,
@@ -544,71 +578,92 @@ export async function getGlobalStockStatus() {
       .where(eq(stations.companyId, companyId))
       .groupBy(tanks.fuelType);
 
-    const recentDeliveries = stationIds.length
-      ? await db.query.deliveries.findMany({
-          where: inArray(deliveries.stationId, stationIds),
-          with: {
-            station: true,
-            supplier: true
-          },
-          orderBy: [desc(deliveries.receivedAt)],
-          limit: 10
-        })
+    const recentDeliveriesRaw = stationIds.length
+      ? await db
+          .select({
+            delivery: deliveries,
+            station: stations,
+            supplier: suppliers,
+          })
+          .from(deliveries)
+          .leftJoin(stations, eq(deliveries.stationId, stations.id))
+          .leftJoin(suppliers, eq(deliveries.supplierId, suppliers.id))
+          .where(inArray(deliveries.stationId, stationIds))
+          .orderBy(desc(deliveries.receivedAt))
+          .limit(10)
       : [];
 
-    const anomaliesRes = await db.query.anomalies.findMany({
-      where: and(
+    const recentDeliveries = recentDeliveriesRaw.map((row) => ({
+      ...row.delivery,
+      receivedAt: row.delivery.receivedAt.toISOString(),
+      station: row.station ? { ...row.station, createdAt: row.station.createdAt.toISOString() } : null,
+      supplier: row.supplier ? { ...row.supplier } : null,
+    }));
+
+    const anomaliesResRaw = await db
+      .select({
+        anomaly: anomalies,
+        station: stations,
+      })
+      .from(anomalies)
+      .leftJoin(stations, eq(anomalies.stationId, stations.id))
+      .where(and(
         eq(anomalies.companyId, companyId),
         eq(anomalies.status, "NEW"),
         sql`${anomalies.severity} IN ('HIGH', 'CRITICAL')`
-      ),
-      with: {
-        station: true
-      },
-      orderBy: [desc(anomalies.detectedAt)],
-      limit: 5
-    });
+      ))
+      .orderBy(desc(anomalies.detectedAt))
+      .limit(5);
 
-    return {
-      stockSummary: stockRes.map((s) => ({
-        type: s.fuelType,
-        total: parseFloat(s.totalStock),
-        capacity: parseFloat(s.totalCapacity),
-        stations: s.stationCount,
-        status: parseFloat(s.totalStock) / parseFloat(s.totalCapacity) < 0.2 ? "LOW" : "OK",
-      })),
-      recentDeliveries: recentDeliveries.map((d) => ({
-        ...d,
-        receivedAt: d.receivedAt.toISOString(),
-        station: d.station ? { ...d.station, createdAt: d.station.createdAt.toISOString() } : null,
-        supplier: d.supplier ? { ...d.supplier } : null,
-      })),
-      criticalAnomalies: anomaliesRes.map((a) => ({
-        ...a,
-        detectedAt: a.detectedAt.toISOString(),
-        resolvedAt: a.resolvedAt?.toISOString() || null,
-        station: a.station ? { ...a.station, createdAt: a.station.createdAt.toISOString() } : null,
-      })),
-    };
+    const criticalAnomalies = anomaliesResRaw.map((row) => ({
+      ...row.anomaly,
+      detectedAt: row.anomaly.detectedAt.toISOString(),
+      resolvedAt: row.anomaly.resolvedAt?.toISOString() || null,
+      station: row.station ? { ...row.station, createdAt: row.station.createdAt.toISOString() } : null,
+    }));
+
+    return safeJSON({
+      success: true,
+      data: {
+        stockSummary: stockRes.map((s) => ({
+          type: s.fuelType,
+          total: parseFloat(s.totalStock),
+          capacity: parseFloat(s.totalCapacity),
+          stations: s.stationCount,
+          status: parseFloat(s.totalStock) / parseFloat(s.totalCapacity) < 0.2 ? "LOW" : "OK",
+        })),
+        recentDeliveries,
+        criticalAnomalies,
+      }
+    });
   } catch (error) {
     console.error("Error fetching global stock:", error);
-    throw new Error("Failed to fetch stock data");
+    return safeJSON({ success: false, error: "Impossible de charger l'état des stocks." });
   }
 }
 
 export async function getFinancesData() {
-  const companyId = await requirePdgCompanyId();
-  const stationIds = await getCompanyStationIds(companyId);
   try {
-    const allExpenses = stationIds.length
-      ? await db.query.expenses.findMany({
-          where: inArray(expenses.stationId, stationIds),
-          with: {
-            station: true,
-          },
-          orderBy: [desc(expenses.date)]
-        })
+    const companyId = await requirePdgCompanyId();
+    const stationIds = await getCompanyStationIds(companyId);
+
+    const allExpensesRaw = stationIds.length
+      ? await db
+          .select({
+            expense: expenses,
+            station: stations,
+          })
+          .from(expenses)
+          .leftJoin(stations, eq(expenses.stationId, stations.id))
+          .where(inArray(expenses.stationId, stationIds))
+          .orderBy(desc(expenses.date))
       : [];
+
+    const allExpenses = allExpensesRaw.map(row => ({
+      ...row.expense,
+      date: row.expense.date.toISOString(),
+      station: row.station ? { ...row.station, createdAt: row.station.createdAt.toISOString() } : null,
+    }));
 
     const totalExpenses = allExpenses.reduce((acc, exp) => acc + parseFloat(exp.amount), 0);
 
@@ -622,28 +677,27 @@ export async function getFinancesData() {
 
     const totalPlanned = parseFloat(allBudgets[0]?.totalPlanned || "0");
 
-    return {
-      expenses: allExpenses.map((exp) => ({
-        ...exp,
-        date: exp.date.toISOString(),
-        station: exp.station ? { ...exp.station, createdAt: exp.station.createdAt.toISOString() } : null,
-      })),
-      stats: {
-        totalExpenses,
-        totalPlanned,
-        remainingBudget: totalPlanned - totalExpenses,
-        pendingAmount: 0,
-      },
-    };
+    return safeJSON({
+      success: true,
+      data: {
+        expenses: allExpenses,
+        stats: {
+          totalExpenses,
+          totalPlanned,
+          remainingBudget: totalPlanned - totalExpenses,
+          pendingAmount: 0,
+        },
+      }
+    });
   } catch (error) {
     console.error("Error fetching finances:", error);
-    throw new Error("Failed to fetch finances data");
+    return safeJSON({ success: false, error: "Impossible de charger les données financières." });
   }
 }
 
 export async function getSalesData() {
-  const companyId = await requirePdgCompanyId();
   try {
+    const companyId = await requirePdgCompanyId();
     const salesByStation = await db.select({
       stationId: stations.id,
       stationName: stations.name,
@@ -665,26 +719,29 @@ export async function getSalesData() {
       .innerJoin(stations, eq(shifts.stationId, stations.id))
       .where(eq(stations.companyId, companyId));
 
-    return {
-      salesByStation: salesByStation.map(s => ({
-        ...s,
-        totalVolume: parseFloat(s.totalVolume),
-        totalAmount: parseFloat(s.totalAmount)
-      })),
-      global: {
-        totalVolume: parseFloat(globalStats[0]?.totalVolume || "0"),
-        totalAmount: parseFloat(globalStats[0]?.totalAmount || "0"),
+    return safeJSON({
+      success: true,
+      data: {
+        salesByStation: salesByStation.map(s => ({
+          ...s,
+          totalVolume: parseFloat(s.totalVolume),
+          totalAmount: parseFloat(s.totalAmount)
+        })),
+        global: {
+          totalVolume: parseFloat(globalStats[0]?.totalVolume || "0"),
+          totalAmount: parseFloat(globalStats[0]?.totalAmount || "0"),
+        }
       }
-    };
+    });
   } catch (error) {
     console.error("Error fetching sales data:", error);
-    throw new Error("Failed to fetch sales data");
+    return safeJSON({ success: false, error: "Impossible de charger les données de ventes." });
   }
 }
 
 export async function getGlobalTrends() {
-  const companyId = await requirePdgCompanyId();
   try {
+    const companyId = await requirePdgCompanyId();
     // Agrégation par jour sur les 30 derniers jours
     const last30Days = await db.select({
       date: sql<string>`DATE_TRUNC('day', ${meterReadings.createdAt})`,
@@ -718,27 +775,30 @@ export async function getGlobalTrends() {
     .groupBy(stations.id, stations.name, sql`DATE_TRUNC('day', ${meterReadings.createdAt})`)
     .orderBy(sql`DATE_TRUNC('day', ${meterReadings.createdAt})`);
 
-    return {
-      daily: last30Days.map((d) => ({
-        date: d.date instanceof Date ? d.date.toISOString() : d.date,
-        amount: parseFloat(d.amount),
-        liters: parseFloat(d.liters),
-      })),
-      byStation: stationTrends.map((s) => ({
-        station: s.stationName,
-        date: s.date instanceof Date ? s.date.toISOString() : s.date,
-        amount: parseFloat(s.amount),
-      })),
-    };
+    return safeJSON({
+      success: true,
+      data: {
+        daily: last30Days.map((d) => ({
+          date: d.date instanceof Date ? d.date.toISOString() : d.date,
+          amount: parseFloat(d.amount),
+          liters: parseFloat(d.liters),
+        })),
+        byStation: stationTrends.map((s) => ({
+          station: s.stationName,
+          date: s.date instanceof Date ? s.date.toISOString() : s.date,
+          amount: parseFloat(s.amount),
+        })),
+      }
+    });
   } catch (error) {
     console.error("Error fetching global trends:", error);
-    throw new Error("Failed to fetch trend data");
+    return safeJSON({ success: false, error: "Impossible de charger les tendances." });
   }
 }
 
 export async function getPdgNotifications() {
-  const companyId = await requirePdgCompanyId();
   try {
+    const companyId = await requirePdgCompanyId();
     const currencyConfig = await getCompanyCurrencyConfig(companyId);
     const [companyPreferences] = await db.select({
       cashGapAlertThreshold: companySettings.cashGapAlertThreshold,
@@ -764,20 +824,22 @@ export async function getPdgNotifications() {
     ));
 
     // 2. Anomalies critiques récentes
-    const recentAnomalies = await db.query.anomalies.findMany({
-      where: and(
+    const recentAnomaliesRaw = await db
+      .select({
+        anomaly: anomalies,
+        station: stations,
+      })
+      .from(anomalies)
+      .leftJoin(stations, eq(anomalies.stationId, stations.id))
+      .where(and(
         eq(anomalies.companyId, companyId),
         eq(anomalies.status, "NEW"),
         sql`${anomalies.severity} IN ('HIGH', 'CRITICAL')`
-      ),
-      with: {
-        station: true
-      },
-      orderBy: [desc(anomalies.detectedAt)],
-      limit: 10
-    });
+      ))
+      .orderBy(desc(anomalies.detectedAt))
+      .limit(10);
 
-    // 3. Écarts de cash importants (ex: > 50 000 FCFA)
+    // 3. Écarts de cash importants
     const largeGaps = await db.select({
       id: cashReceipts.id,
       stationName: stations.name,
@@ -803,13 +865,13 @@ export async function getPdgNotifications() {
         severity: "CRITICAL",
         createdAt: new Date().toISOString(),
       })),
-      ...recentAnomalies.map((a) => ({
-        id: a.id,
+      ...recentAnomaliesRaw.map((row) => ({
+        id: row.anomaly.id,
         type: "ANOMALY",
-        title: `Anomalie ${a.severity}`,
-        message: `${a.station.name}: ${a.description}`,
-        severity: a.severity,
-        createdAt: a.detectedAt.toISOString(),
+        title: `Anomalie ${row.anomaly.severity}`,
+        message: `${row.station?.name || "Station inconnue"}: ${row.anomaly.description}`,
+        severity: row.anomaly.severity,
+        createdAt: row.anomaly.detectedAt.toISOString(),
       })),
       ...largeGaps.map((g) => ({
         id: g.id,
@@ -821,21 +883,22 @@ export async function getPdgNotifications() {
       })),
     ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-    return notifications;
+    return safeJSON({ success: true, data: notifications });
   } catch (error) {
     console.error("Error fetching PDG notifications:", error);
-    return [];
+    return safeJSON({ success: false, error: "Impossible de charger les notifications." });
   }
 }
 
 export async function getReportsData() {
-  const companyId = await requirePdgCompanyId();
   try {
-    const reports = await db.query.auditReports.findMany({
-      where: eq(auditReports.companyId, companyId),
-      orderBy: [desc(auditReports.createdAt)],
-      limit: 10
-    });
+    const companyId = await requirePdgCompanyId();
+    const reports = await db
+      .select()
+      .from(auditReports)
+      .where(eq(auditReports.companyId, companyId))
+      .orderBy(desc(auditReports.createdAt))
+      .limit(10);
 
     // Calcul de rentabilité globale (simplifié)
     const totalSales = await db.select({
@@ -852,75 +915,87 @@ export async function getReportsData() {
       .innerJoin(stations, eq(expenses.stationId, stations.id))
       .where(eq(stations.companyId, companyId));
 
-    return {
-      archivedReports: reports.map((r) => ({
-        ...r,
-        periodStart: r.periodStart.toISOString(),
-        periodEnd: r.periodEnd.toISOString(),
-        createdAt: r.createdAt.toISOString(),
-      })),
-      globalPerformance: {
-        sales: parseFloat(totalSales[0]?.value || "0"),
-        expenses: parseFloat(totalExp[0]?.value || "0"),
-        margin: parseFloat(totalSales[0]?.value || "0") - parseFloat(totalExp[0]?.value || "0"),
-      },
-    };
+    return safeJSON({
+      success: true,
+      data: {
+        archivedReports: reports.map((r) => ({
+          ...r,
+          periodStart: r.periodStart.toISOString(),
+          periodEnd: r.periodEnd.toISOString(),
+          createdAt: r.createdAt.toISOString(),
+        })),
+        globalPerformance: {
+          sales: parseFloat(totalSales[0]?.value || "0"),
+          expenses: parseFloat(totalExp[0]?.value || "0"),
+          margin: parseFloat(totalSales[0]?.value || "0") - parseFloat(totalExp[0]?.value || "0"),
+        },
+      }
+    });
   } catch (error) {
     console.error("Error fetching reports data:", error);
-    throw new Error("Failed to fetch reports");
+    return safeJSON({ success: false, error: "Impossible de charger les rapports." });
   }
 }
 
 export async function getPersonnelData() {
-  const companyId = await requirePdgCompanyId();
   try {
-    const allUsers = await db.query.users.findMany({
-      where: eq(users.companyId, companyId),
-      with: {
-        station: true
-      }
-    });
+    const companyId = await requirePdgCompanyId();
+    const allUsersRaw = await db
+      .select({
+        user: users,
+        station: stations,
+      })
+      .from(users)
+      .leftJoin(stations, eq(users.stationId, stations.id))
+      .where(eq(users.companyId, companyId));
 
     const totalStationsRes = await db.select({ count: sql<number>`count(*)` })
       .from(stations)
       .where(eq(stations.companyId, companyId));
     const totalStations = Number(totalStationsRes[0]?.count || 0);
 
-    const activeManagers = allUsers.filter(u => u.role === "GERANT" && u.status === "ACTIVE").length;
-    const controllers = allUsers.filter(u => u.role === "CONTROLEUR").length;
-    const pompistes = allUsers.filter(u => u.role === "POMPISTE").length;
+    const usersList = allUsersRaw.map(row => ({
+      ...row.user,
+      createdAt: row.user.createdAt.toISOString(),
+      station: row.station ? { ...row.station, createdAt: row.station.createdAt.toISOString() } : null,
+    }));
 
-    return {
-      users: allUsers.map((u) => ({
-        ...u,
-        createdAt: u.createdAt.toISOString(),
-        station: u.station ? { ...u.station, createdAt: u.station.createdAt.toISOString() } : null,
-      })),
-      stats: {
-        activeManagers,
-        totalStations,
-        controllers,
-        pompistes,
-      },
-    };
+    const activeManagers = usersList.filter(u => u.role === "GERANT" && u.status === "ACTIVE").length;
+    const controllers = usersList.filter(u => u.role === "CONTROLEUR").length;
+    const pompistes = usersList.filter(u => u.role === "POMPISTE").length;
+
+    return safeJSON({
+      success: true,
+      data: {
+        users: usersList,
+        stats: {
+          activeManagers,
+          totalStations,
+          controllers,
+          pompistes,
+        },
+      }
+    });
   } catch (error) {
     console.error("Error fetching personnel data:", error);
-    throw new Error("Failed to fetch personnel data");
+    return safeJSON({ success: false, error: "Impossible de charger les données du personnel." });
   }
 }
 
 export async function getStationDetailsForPdg(stationId: string, periodDays: number = 30) {
-  const companyId = await requirePdgCompanyId();
   try {
+    const companyId = await requirePdgCompanyId();
     // 1. Infos de base de la station
-    const station = await db.query.stations.findFirst({
-      where: and(
+    const [station] = await db
+      .select()
+      .from(stations)
+      .where(and(
         eq(stations.id, stationId),
         eq(stations.companyId, companyId),
-      ),
-    });
+      ))
+      .limit(1);
 
-    if (!station) return null;
+    if (!station) return safeJSON({ success: false, error: "Station introuvable." });
 
     const periodInterval = `${periodDays} days`;
 
@@ -948,22 +1023,24 @@ export async function getStationDetailsForPdg(stationId: string, periodDays: num
     ));
 
     // 4. Effectif (Gérant et Pompistes)
-    const staff = await db.query.users.findMany({
-      where: and(
+    const staff = await db
+      .select()
+      .from(users)
+      .where(and(
         eq(users.companyId, companyId),
         or(
           eq(users.stationId, stationId),
           eq(users.role, "GERANT"),
         ),
-      ),
-    });
+      ));
 
     // 5. État des Cuves
-    const stationTanks = await db.query.tanks.findMany({
-      where: eq(tanks.stationId, stationId),
-    });
+    const stationTanks = await db
+      .select()
+      .from(tanks)
+      .where(eq(tanks.stationId, stationId));
 
-    // 6. Performance Quotidienne (période choisie)
+    // 6. Performance Quotidienne
     const dailyPerformance = await db.select({
       date: sql<string>`DATE_TRUNC('day', ${meterReadings.createdAt})`,
       amount: sql<string>`SUM(${meterReadings.amount})`,
@@ -978,94 +1055,103 @@ export async function getStationDetailsForPdg(stationId: string, periodDays: num
     .groupBy(sql`DATE_TRUNC('day', ${meterReadings.createdAt})`)
     .orderBy(sql`DATE_TRUNC('day', ${meterReadings.createdAt})`);
 
-    // 7. Dernières Activités (Clôtures, Réceptions, Alertes)
-    // On va mixer plusieurs sources pour les activités
-    const recentShifts = await db.query.shifts.findMany({
-      where: eq(shifts.stationId, stationId),
-      orderBy: [desc(shifts.endTime)],
-      limit: 5,
-      with: {
-        pompiste: true
-      }
-    });
+    // 7. Dernières Activités
+    const recentShiftsRaw = await db
+      .select({
+        shift: shifts,
+        pompiste: users,
+      })
+      .from(shifts)
+      .leftJoin(users, eq(shifts.pompisteId, users.id))
+      .where(eq(shifts.stationId, stationId))
+      .orderBy(desc(shifts.endTime))
+      .limit(5);
 
-    const recentDeliveries = await db.query.deliveries.findMany({
-      where: eq(deliveries.stationId, stationId),
-      orderBy: [desc(deliveries.receivedAt)],
-      limit: 5,
-      with: {
-        tank: true
-      }
-    });
+    const recentDeliveriesRaw = await db
+      .select({
+        delivery: deliveries,
+        tank: tanks,
+      })
+      .from(deliveries)
+      .leftJoin(tanks, eq(deliveries.tankId, tanks.id))
+      .where(eq(deliveries.stationId, stationId))
+      .orderBy(desc(deliveries.receivedAt))
+      .limit(5);
 
-    const recentStationAnomalies = await db.query.anomalies.findMany({
-      where: and(
+    const recentStationAnomalies = await db
+      .select()
+      .from(anomalies)
+      .where(and(
         eq(anomalies.companyId, companyId),
         eq(anomalies.stationId, stationId),
-      ),
-      orderBy: [desc(anomalies.detectedAt)],
-      limit: 5
-    });
+      ))
+      .orderBy(desc(anomalies.detectedAt))
+      .limit(5);
 
-    return {
-      station: {
-        ...station,
-        createdAt: station.createdAt.toISOString(),
-      },
-      stats: {
-        totalCA: parseFloat(salesRes[0]?.totalAmount || "0"),
-        totalVolume: parseFloat(salesRes[0]?.totalLiters || "0"),
-        unresolvedAnomalies: Number(unresolvedAnomalies[0]?.count || 0),
-        staffCount: staff.length,
-      },
-      staff: staff.map((s) => ({
-        ...s,
-        createdAt: s.createdAt.toISOString(),
+    const activities = [
+      ...recentShiftsRaw.map((row) => ({
+        type: "SHIFT",
+        title: `Clôture de shift - ${row.pompiste?.name || "Pompiste"}`,
+        time: row.shift.endTime?.toISOString() || null,
+        detail: `Montant: ${parseFloat(row.shift.totalAmountCalculated || "0").toLocaleString()} FCFA`,
+        status: "success",
       })),
-      tanks: stationTanks.map((t) => ({
-        ...t,
-        lastInventoryDate: t.lastInventoryDate?.toISOString() || null,
+      ...recentDeliveriesRaw.map((row) => ({
+        type: "DELIVERY",
+        title: `Réception carburant (${row.tank?.fuelType || "?"})`,
+        time: row.delivery.receivedAt.toISOString(),
+        detail: `${row.delivery.quantityReceived}L dépotés`,
+        status: "info",
       })),
-      performance: dailyPerformance.map((d) => ({
-        date: d.date instanceof Date ? d.date.toISOString() : d.date,
-        amount: parseFloat(d.amount),
-        liters: parseFloat(d.liters),
+      ...recentStationAnomalies.map((a) => ({
+        type: "ANOMALY",
+        title: `Anomalie ${a.type}`,
+        time: a.detectedAt.toISOString(),
+        detail: a.description,
+        status: a.severity === "CRITICAL" || a.severity === "HIGH" ? "warning" : "info",
       })),
-      activities: [
-        ...recentShifts.map((s) => ({
-          type: "SHIFT",
-          title: `Clôture de shift - ${s.pompiste?.name || "Pompiste"}`,
-          time: s.endTime?.toISOString() || null,
-          detail: `Montant: ${parseFloat(s.totalAmountCalculated || "0").toLocaleString()} FCFA`,
-          status: "success",
+    ]
+      .sort((a, b) => new Date(b.time || 0).getTime() - new Date(a.time || 0).getTime())
+      .slice(0, 10);
+
+    return safeJSON({
+      success: true,
+      data: {
+        station: {
+          ...station,
+          createdAt: station.createdAt.toISOString(),
+        },
+        stats: {
+          totalCA: parseFloat(salesRes[0]?.totalAmount || "0"),
+          totalVolume: parseFloat(salesRes[0]?.totalLiters || "0"),
+          unresolvedAnomalies: Number(unresolvedAnomalies[0]?.count || 0),
+          staffCount: staff.length,
+        },
+        staff: staff.map((s) => ({
+          ...s,
+          createdAt: s.createdAt.toISOString(),
         })),
-        ...recentDeliveries.map((d) => ({
-          type: "DELIVERY",
-          title: `Réception carburant (${(d as any).tank?.fuelType || "?"})`,
-          time: d.receivedAt.toISOString(),
-          detail: `${d.quantityReceived}L dépotés`,
-          status: "info",
+        tanks: stationTanks.map((t) => ({
+          ...t,
+          lastInventoryDate: t.lastInventoryDate?.toISOString() || null,
         })),
-        ...recentStationAnomalies.map((a) => ({
-          type: "ANOMALY",
-          title: `Anomalie ${a.type}`,
-          time: a.detectedAt.toISOString(),
-          detail: a.description,
-          status: a.severity === "CRITICAL" || a.severity === "HIGH" ? "warning" : "info",
+        performance: dailyPerformance.map((d) => ({
+          date: d.date instanceof Date ? d.date.toISOString() : d.date,
+          amount: parseFloat(d.amount),
+          liters: parseFloat(d.liters),
         })),
-      ]
-        .sort((a, b) => new Date(b.time || 0).getTime() - new Date(a.time || 0).getTime())
-        .slice(0, 10),
-    };
+        activities,
+      }
+    });
   } catch (error) {
     console.error("Error fetching station details:", error);
-    throw new Error("Failed to fetch station details");
+    return safeJSON({ success: false, error: "Impossible de charger les détails de la station." });
   }
 }
 
 export async function getGlobalPerformanceTrend() {
-  const companyId = await requirePdgCompanyId();
   try {
+    const companyId = await requirePdgCompanyId();
     const now = new Date();
     const firstDayCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const firstDayLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
@@ -1099,16 +1185,19 @@ export async function getGlobalPerformanceTrend() {
     const current = parseFloat(currentMonthSales[0]?.total || "0");
     const last = parseFloat(lastMonthSales[0]?.total || "0");
 
-    if (last === 0) return { trend: current > 0 ? "100" : "0", isUp: true };
+    if (last === 0) return safeJSON({ success: true, data: { trend: current > 0 ? "100" : "0", isUp: true } });
 
     const diff = ((current - last) / last) * 100;
-    return {
-      trend: Math.abs(diff).toFixed(1),
-      isUp: diff >= 0
-    };
+    return safeJSON({
+      success: true,
+      data: {
+        trend: Math.abs(diff).toFixed(1),
+        isUp: diff >= 0
+      }
+    });
   } catch (error) {
     console.error("Error calculating performance trend:", error);
-    return { trend: "0", isUp: true };
+    return safeJSON({ success: false, error: "Impossible de calculer la tendance." });
   }
 }
 

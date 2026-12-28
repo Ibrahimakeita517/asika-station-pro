@@ -6,7 +6,8 @@ import {
   changePasswordAction,
   generate2FASecretAction,
   verifyAndEnable2FAAction,
-  disable2FAAction
+  disable2FAAction,
+  rotate2FASecretAction
 } from "@/app/actions/profile";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +18,7 @@ interface ProfileSecurityClientProps {
 export function ProfileSecurityClient({ is2FAEnabled }: ProfileSecurityClientProps) {
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [isSettingUp2FA, setIsSettingUp2FA] = useState(false);
+  const [isRotating2FA, setIsRotating2FA] = useState(false);
   const [twoFactorData, setTwoFactorData] = useState<{ secret: string; qrCodeUrl: string } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -38,7 +40,7 @@ export function ProfileSecurityClient({ is2FAEnabled }: ProfileSecurityClientPro
     }
   };
 
-  const handleStart2FASetup = async () => {
+  const handleStart2FASetup = async (isRotation = false) => {
     setIsLoading(true);
     setMessage(null);
     const result = await generate2FASecretAction();
@@ -48,7 +50,11 @@ export function ProfileSecurityClient({ is2FAEnabled }: ProfileSecurityClientPro
       setMessage({ type: "error", text: result.error as string });
     } else {
       setTwoFactorData(result as { secret: string; qrCodeUrl: string });
-      setIsSettingUp2FA(true);
+      if (isRotation) {
+        setIsRotating2FA(true);
+      } else {
+        setIsSettingUp2FA(true);
+      }
     }
   };
 
@@ -66,6 +72,24 @@ export function ProfileSecurityClient({ is2FAEnabled }: ProfileSecurityClientPro
     } else {
       setMessage({ type: "success", text: "Double authentification activée !" });
       setIsSettingUp2FA(false);
+      setTwoFactorData(null);
+    }
+  };
+
+  const handleRotate2FA = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setMessage(null);
+
+    const formData = new FormData(e.currentTarget);
+    const result = await rotate2FASecretAction(formData);
+
+    setIsLoading(false);
+    if (result.error) {
+      setMessage({ type: "error", text: result.error });
+    } else {
+      setMessage({ type: "success", text: "Clé 2FA renouvelée avec succès !" });
+      setIsRotating2FA(false);
       setTwoFactorData(null);
     }
   };
@@ -204,22 +228,104 @@ export function ProfileSecurityClient({ is2FAEnabled }: ProfileSecurityClientPro
                 </p>
               </div>
             </div>
-            {!isSettingUp2FA && (
-              <button
-                onClick={is2FAEnabled ? handleDisable2FA : handleStart2FASetup}
-                disabled={isLoading}
-                className={cn(
-                  "px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2",
-                  is2FAEnabled
-                    ? "border border-slate-200 !text-slate-900 hover:bg-rose-50 hover:!text-rose-600 hover:border-rose-100"
-                    : "bg-slate-900 text-white hover:bg-brand-orange"
+            {!isSettingUp2FA && !isRotating2FA && (
+              <div className="flex items-center gap-2">
+                {is2FAEnabled && (
+                  <button
+                    onClick={() => handleStart2FASetup(true)}
+                    disabled={isLoading}
+                    className="px-4 py-2 border border-slate-200 !text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors"
+                  >
+                    Renouveler la clé
+                  </button>
                 )}
-              >
-                {isLoading && <Loader2 className="h-3 w-3 animate-spin" />}
-                {is2FAEnabled ? "Désactiver" : "Activer"}
-              </button>
+                <button
+                  onClick={is2FAEnabled ? handleDisable2FA : handleStart2FASetup}
+                  disabled={isLoading}
+                  className={cn(
+                    "px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2",
+                    is2FAEnabled
+                      ? "border border-slate-200 !text-slate-900 hover:bg-rose-50 hover:!text-rose-600 hover:border-rose-100"
+                      : "bg-slate-900 text-white hover:bg-brand-orange"
+                  )}
+                >
+                  {isLoading && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {is2FAEnabled ? "Désactiver" : "Activer"}
+                </button>
+              </div>
             )}
           </div>
+
+          {isRotating2FA && twoFactorData && (
+            <div className="p-6 bg-slate-50 rounded-2xl border border-slate-100 space-y-6 animate-in zoom-in-95 duration-200">
+              <div className="flex flex-col md:flex-row gap-6 items-center">
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                  <img src={twoFactorData.qrCodeUrl} alt="QR Code 2FA" className="w-32 h-32" />
+                </div>
+                <div className="flex-1 space-y-2">
+                  <h4 className="text-sm font-black !text-slate-900 flex items-center gap-2 text-rose-600">
+                    <QrCode className="h-4 w-4" />
+                    Renouvellement de clé 2FA
+                  </h4>
+                  <p className="text-xs !text-slate-500 leading-relaxed">
+                    Scannez ce nouveau code QR. La clé précédente sera invalidée dès que vous aurez confirmé avec un nouveau code.
+                  </p>
+                  <code className="block p-2 bg-white border border-slate-200 rounded-lg text-[10px] font-mono font-bold !text-brand-orange text-center">
+                    {twoFactorData.secret}
+                  </code>
+                </div>
+              </div>
+
+              <form onSubmit={handleRotate2FA} className="space-y-4 border-t border-slate-200 pt-6">
+                <input type="hidden" name="newSecret" value={twoFactorData.secret} />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2 text-center">
+                    <label className="text-[10px] font-black uppercase tracking-widest !text-slate-600 block">
+                      Code ACTUEL
+                    </label>
+                    <input
+                      name="currentCode"
+                      type="text"
+                      required
+                      placeholder="000000"
+                      maxLength={6}
+                      className="w-full max-w-[160px] mx-auto block px-4 py-2 bg-white border border-slate-300 rounded-xl text-center text-lg tracking-[0.3em] font-black !text-slate-900 outline-none"
+                    />
+                  </div>
+                  <div className="space-y-2 text-center">
+                    <label className="text-[10px] font-black uppercase tracking-widest !text-brand-orange block font-black">
+                      NOUVEAU Code
+                    </label>
+                    <input
+                      name="code"
+                      type="text"
+                      required
+                      placeholder="000000"
+                      maxLength={6}
+                      className="w-full max-w-[160px] mx-auto block px-4 py-2 bg-white border border-brand-orange/30 rounded-xl text-center text-lg tracking-[0.3em] font-black !text-slate-900 outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => { setIsRotating2FA(false); setTwoFactorData(null); }}
+                    className="px-4 py-2 text-xs font-bold !text-slate-500 hover:!text-slate-900 transition-colors"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="px-6 py-2 bg-brand-orange text-white rounded-xl text-xs font-black shadow-lg shadow-brand-orange/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50 disabled:pointer-events-none flex items-center gap-2"
+                  >
+                    {isLoading && <Loader2 className="h-3 w-3 animate-spin" />}
+                    Confirmer le changement
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
           {isSettingUp2FA && twoFactorData && (
             <div className="p-6 bg-slate-50 rounded-2xl border border-slate-100 space-y-6 animate-in zoom-in-95 duration-200">

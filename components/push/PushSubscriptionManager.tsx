@@ -25,12 +25,22 @@ export function PushSubscriptionManager() {
 
   useEffect(() => {
     if ("serviceWorker" in navigator && "PushManager" in window) {
-      navigator.serviceWorker.ready.then((registration) => {
-        registration.pushManager.getSubscription().then((sub) => {
+      navigator.serviceWorker.ready
+        .then((registration) => {
+          return registration.pushManager.getSubscription();
+        })
+        .then((sub) => {
           setIsSubscribed(!!sub);
           setLoading(false);
+        })
+        .catch((err) => {
+          if (err.name === "AbortError") {
+            console.log("Push subscription check aborted (likely browser restriction).");
+          } else {
+            console.error("Push subscription check failed:", err);
+          }
+          setLoading(false);
         });
-      });
     } else {
       setLoading(false);
     }
@@ -53,9 +63,14 @@ export function PushSubscriptionManager() {
       } else {
         throw new Error(result.error);
       }
-    } catch (error) {
-      console.error("Échec abonnement push:", error);
-      toast.error("Erreur : Vérifiez les permissions de notification");
+    } catch (error: any) {
+      if (error.name === "AbortError") {
+        console.warn("Push subscription aborted by browser.");
+        // No toast for user-initiated/browser-enforced abort to avoid spam
+      } else {
+        console.error("Échec abonnement push:", error);
+        toast.error("Erreur : Vérifiez les permissions de notification");
+      }
     } finally {
       setLoading(false);
     }

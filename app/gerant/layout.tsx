@@ -25,7 +25,7 @@ export default async function ManagerLayout({
       .where(eq(companies.id, user.companyId))
       .limit(1);
     const company = results[0];
-    redirect(`/expired?company=${encodeURIComponent(company?.name || "")}`);
+    redirect(`/expired?company=${encodeURIComponent(company?.name || "")}&reason=${user.subscriptionReason || "EXPIRED"}`);
   }
 
   // Enrichissement avec les données de la station pour le Header
@@ -52,6 +52,7 @@ export default async function ManagerLayout({
     stationId: user.stationId,
     station: { name: station.name },
     company: { name: company.name },
+    isGracePeriod: user.isGracePeriod,
   };
   const currencyConfig = await getCompanyCurrencyConfig(user.companyId);
 
